@@ -1,0 +1,79 @@
+# Subtitle AI Studio
+
+Application web full-stack d'extraction et de traduction contextuelle de sous-titres par IA (**OpenAI GPT-6 / GPT-5 / GPT-4.1**, **Google Gemini**, **Anthropic Claude**), doublée d'un **éditeur bilingue synchronisé**, d'un **comparateur analytique de coûts** et d'un **lecteur vidéo cinéma**.
+
+---
+
+## Fonctionnalités
+
+- **Dashboard & CRUD complet** : suivi temps réel PostgreSQL, création/édition/suppression de projets, filtres par statut, recherche, historique des tâches et accès direct **Regarder** en mode Cinéma.
+- **Importation SRT & Vidéo avec extraction locale (0 €)** :
+  - Import SRT strict (UTF-8 / BOM / Latin-1), détection de langue, détection des chevauchements et timings.
+  - Import vidéo streaming (`MP4`, `MKV`, `MOV`, `WebM`, jusqu'à 2 Go) avec inspection `ffprobe`, extraction locale instantanée des pistes de sous-titres texte intégrées (`SRT`, `ASS`, `VTT`, `mov_text`) via **FFmpeg**, changement de piste, et **import manuel `.srt`** possible à tout moment si la vidéo n'en contient pas.
+  - Remuxage audio automatique `AC3` / `EAC3` / `DTS` → `AAC stéréo` pour garantir le son dans tous les navigateurs sans ré-encodage vidéo.
+- **Moteurs IA multi-fournisseurs & découverte live des modèles** :
+  - **OpenAI** (gamme GPT-6 Luna/Terra/Sol/Astra, GPT-5, GPT-4.1, GPT-4o), **Google Gemini** et **Anthropic Claude**.
+  - Chiffrement serveur des clés API (**Fernet**), test de connexion réseau, **synchronisation live** de tous les modèles disponibles sur le compte API et saisie d'un **ID de modèle libre**.
+- **Traduction contextuelle en 2 passes (Celery / Redis)** :
+  - **Passe 1 (Bible de traduction & Glossaire)** : analyse du script complet (personnages, tutoiement/vouvoiement, argot, ton) éditable avant ou après traduction.
+  - **Passe 2 par lots contextuels** : fenêtre de contexte 8 répliques avant + 5 après, récupération partielle automatique et découpage des lots en cas de réponse incomplète, gestion `Retry-After` / détection de quota sur `HTTP 429`, préservation des `<i>...</i>` et `♪♪`, reprise sans perte et contrôle qualité automatique (`À vérifier`).
+- **Analytique & Estimation de coût par modèle** :
+  - Badge de coût en direct dans l'éditeur et comparateur multi-modèles (tokens entrée/sortie, Passe 1 + Passe 2, coût standard & avec cache prompt en `$` / `€`, durée estimée, sélection du modèle en 1 clic).
+- **Lecteur vidéo Cinéma & Éditeur Studio** :
+  - **Plein écran natif** avec sous-titres synchronisés (**FR**, **VO+FR**, **VO**, **Off**), HUD auto-masqué, **Mode Cinéma** pleine largeur, vitesse (`0.5×`–`2×`), **Picture-in-Picture (PiP)**, reprise automatique de lecture et aperçu des répliques au survol de la barre de progression.
+  - Personnalisation des sous-titres (4 tailles, 3 styles dont contour cinéma, hauteur, synchro à la volée `±ms`) + raccourcis clavier (`Espace/K`, `F`, `T`, `J/L`, `←/→`, `C`, `M`, `G/H`, `[/]`).
+  - Tableau bilingue éditable, **sauvegarde automatique**, rechercher & remplacer atomique, décalage de timings (`±ms`) et **timeline interactive**.
+- **Exportation SRT & WebVTT** : 6 contrôles pré-export (structure, séquence `1..N`, timestamps, chevauchements, lignes vides, UTF-8), aperçu et téléchargement (FR, bilingue ou VO).
+
+---
+
+## Stack technique
+
+- **Frontend** : Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, shadcn/ui (Radix UI), Lucide Icons
+- **Backend** : Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic, httpx
+- **Base de données & Queue** : PostgreSQL 16, Redis 7, Celery 5
+- **Traitement média** : FFmpeg 7 / FFprobe
+- **Sécurité** : Chiffrement Fernet (`cryptography`), assainissement des fichiers, isolation anti-injection des prompts
+
+---
+
+## Démarrage rapide avec Docker Compose
+
+### 1. Configurer `.env`
+
+```bash
+cp .env.example .env
+```
+
+Générez une clé de chiffrement Fernet et renseignez `ENCRYPTION_KEY` dans `.env` :
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+### 2. Lancer toute l'infrastructure
+
+```bash
+docker compose up --build -d
+```
+
+Accès aux services :
+- **Application web** : http://localhost:3000
+- **API FastAPI** : http://localhost:8000
+- **Documentation OpenAPI (Swagger)** : http://localhost:8000/docs
+
+### 3. Configurer vos clés API
+
+Rendez-vous dans **http://localhost:3000/providers** pour enregistrer vos clés **OpenAI**, **Google Gemini** et/ou **Anthropic Claude**, puis cliquez sur **Synchroniser API** pour charger automatiquement tous les modèles de votre compte.
+
+---
+
+## Lancer les tests automatisés
+
+```bash
+# Suite backend (32 tests : API, SRT, traduction 2 passes, coûts, FFmpeg, export)
+docker compose exec backend pytest -v
+
+# Vérification TypeScript frontend
+cd frontend && npm run typecheck
+```

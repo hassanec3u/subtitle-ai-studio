@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 240 10% 3.9%;
+    --foreground: 240 5% 96%;
+    --card: 240 8% 7%;
+    --card-foreground: 240 5% 96%;
+    --popover: 240 8% 9%;
+    --popover-foreground: 240 5% 96%;
+    --primary: 234 57% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 6% 12%;
+    --secondary-foreground: 240 5% 90%;
+    --muted: 240 6% 12%;
+    --muted-foreground: 240 5% 58%;
+    --accent: 240 6% 15%;
+    --accent-foreground: 240 5% 96%;
+    --destructive: 350 75% 56%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 7% 15%;
+    --input: 240 7% 16%;
+    --ring: 234 57% 60%;
+    --sidebar: 240 9% 5.2%;
+    --sidebar-border: 240 7% 13%;
+    --radius: 0.5rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased selection:bg-primary/25 selection:text-foreground;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+/* Custom subtle scrollbars for dark studio UI */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(240 7% 20%);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(240 7% 28%);
+}

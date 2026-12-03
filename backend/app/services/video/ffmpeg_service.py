@@ -1,0 +1,346 @@
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import subprocess
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+
+class VideoProcessingError(RuntimeError):
+    """Raised when FFprobe or FFmpeg cannot inspect or extract subtitles from a video."""
+
+
+class NoEmbeddedSubtitleError(VideoProcessingError):
+    """Raised when a video file contains no extractable text subtitle track."""
+
+
+TEXT_SUBTITLE_CODECS = {
+    "subrip",
+    "srt",
+    "ass",
+    "ssa",
+    "webvtt",
+    "mov_text",
+    "text",
+    "utf8",
+}
+
+ISO639_3_TO_2: dict[str, str] = {
+    "eng": "en",
+    "fre": "fr",
+    "fra": "fr",
+    "spa": "es",
+    "ger": "de",
+    "deu": "de",
+    "ita": "it",
+    "por": "pt",
+    "jpn": "ja",
+    "kor": "ko",
+}
+
+
+@dataclass(frozen=True)
+class SubtitleTrackInfo:
+    stream_index: int
+    subtitle_index: int
+    codec_name: str
+    language: str | None
+    title: str | None
+    is_text_based: bool
+    is_default: bool
+
+
+def _normalize_lang(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip().lower()
+    if cleaned in ("und", "unknown", ""):
+        return None
+    return ISO639_3_TO_2.get(cleaned, cleaned[:2] if len(cleaned) >= 2 else cleaned)
+
+
+def probe_video_subtitles(
+    video_path: Path,
+    timeout_seconds: int = 30,
+) -> list[SubtitleTrackInfo]:
+    """Inspect all embedded subtitle tracks inside a video container using ffprobe."""
+    if not video_path.exists():
+        raise VideoProcessingError("Le fichier vidéo source est introuvable sur le disque.")
+
+    cmd = [
+        "ffprobe",
+        "-v",
+        "quiet",
+        "-print_format",
+        "json",
+        "-select_streams",
+        "s",
+        "-show_streams",
+        str(video_path),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise VideoProcessingError("FFprobe n'est pas installé dans l'environnement serveur.") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise VideoProcessingError("L'analyse de la vidéo (ffprobe) a expiré.") from exc
+
+    if proc.returncode != 0:
+        raise VideoProcessingError(
+            "Impossible de lire les pistes de cette vidéo. Vérifiez que le fichier n'est pas corrompu."
+        )
+
+    try:
+        payload = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise VideoProcessingError("Sortie ffprobe invalide.") from exc
+
+    streams = payload.get("streams") or []
+    tracks: list[SubtitleTrackInfo] = []
+
+    for sub_idx, stream in enumerate(streams):
+        codec = str(stream.get("codec_name") or "unknown").lower()
+        tags = stream.get("tags") or {}
+        disposition = stream.get("disposition") or {}
+        tracks.append(
+            SubtitleTrackInfo(
+                stream_index=int(stream.get("index", sub_idx)),
+                subtitle_index=sub_idx,
+                codec_name=codec,
+                language=_normalize_lang(tags.get("language") or tags.get("LANGUAGE")),
+                title=(tags.get("title") or tags.get("TITLE") or None),
+                is_text_based=codec in TEXT_SUBTITLE_CODECS,
+                is_default=bool(disposition.get("default", 0)),
+            )
+        )
+
+    return tracks
+
+
+def select_best_subtitle_track(
+    tracks: list[SubtitleTrackInfo],
+    *,
+    preferred_language: str | None = None,
+    explicit_subtitle_index: int | None = None,
+) -> SubtitleTrackInfo:
+    """Pick the requested or best embedded text subtitle track, or raise if none exists."""
+    if not tracks:
+        raise NoEmbeddedSubtitleError(
+            "Aucune piste de sous-titres n'est intégrée dans cette vidéo. "
+            "Aucune action n'a été effectuée."
+        )
+
+    text_tracks = [t for t in tracks if t.is_text_based]
+    if not text_tracks:
+        codecs = ", ".join(sorted({t.codec_name for t in tracks}))
+        raise NoEmbeddedSubtitleError(
+            f"Cette vidéo ne contient que des sous-titres image ({codecs}) non extractibles en texte SRT. "
+            "Aucune action n'a été effectuée."
+        )
+
+    if explicit_subtitle_index is not None:
+        match = next(
+            (t for t in text_tracks if t.subtitle_index == explicit_subtitle_index),
+            None,
+        )
+        if match is None:
+            raise NoEmbeddedSubtitleError(
+                f"La piste de sous-titres #{explicit_subtitle_index} est introuvable ou n'est pas au format texte."
+            )
+        return match
+
+    pref = _normalize_lang(preferred_language)
+    if pref and pref != "auto":
+        lang_matches = [t for t in text_tracks if t.language == pref]
+        if lang_matches:
+            default_match = next((t for t in lang_matches if t.is_default), None)
+            return default_match or lang_matches[0]
+
+    default_track = next((t for t in text_tracks if t.is_default), None)
+    return default_track or text_tracks[0]
+
+
+def extract_embedded_subtitle_srt(
+    video_path: Path,
+    *,
+    subtitle_index: int = 0,
+    timeout_seconds: int = 120,
+) -> bytes:
+    """Extract an embedded subtitle stream directly into UTF-8 SRT bytes via FFmpeg."""
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        str(video_path),
+        "-map",
+        f"0:s:{subtitle_index}",
+        "-f",
+        "srt",
+        "pipe:1",
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise VideoProcessingError("FFmpeg n'est pas installé dans l'environnement serveur.") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise VideoProcessingError("L'extraction du sous-titre FFmpeg a expiré.") from exc
+
+    if proc.returncode != 0 or not proc.stdout.strip():
+        err_text = (proc.stderr or b"").decode("utf-8", errors="ignore").strip()
+        raise VideoProcessingError(
+            f"Impossible d'extraire la piste de sous-titres #{subtitle_index} en SRT"
+            + (f" : {err_text[:200]}" if err_text else ".")
+        )
+
+    return proc.stdout
+
+
+BROWSER_AUDIO_CODECS = {"aac", "mp3", "opus", "vorbis", "flac"}
+_REMUX_LOCKS: dict[str, threading.Lock] = {}
+_REMUX_LOCKS_GUARD = threading.Lock()
+
+
+def _get_remux_lock(key: str) -> threading.Lock:
+    with _REMUX_LOCKS_GUARD:
+        lock = _REMUX_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _REMUX_LOCKS[key] = lock
+        return lock
+
+
+def probe_media_codecs(
+    video_path: Path,
+    timeout_seconds: int = 20,
+) -> tuple[str | None, str | None]:
+    """Return (video_codec, audio_codec) for the first video and audio streams."""
+    cmd = [
+        "ffprobe",
+        "-v",
+        "quiet",
+        "-print_format",
+        "json",
+        "-show_streams",
+        str(video_path),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None, None
+
+    if proc.returncode != 0:
+        return None, None
+
+    try:
+        streams = json.loads(proc.stdout or "{}").get("streams") or []
+    except json.JSONDecodeError:
+        return None, None
+
+    v_codec = next(
+        (str(s.get("codec_name", "")).lower() for s in streams if s.get("codec_type") == "video"),
+        None,
+    )
+    a_codec = next(
+        (str(s.get("codec_name", "")).lower() for s in streams if s.get("codec_type") == "audio"),
+        None,
+    )
+    return v_codec, a_codec
+
+
+def ensure_browser_playable_media(
+    video_path: Path,
+    timeout_seconds: int = 300,
+) -> Path:
+    """Return a browser-playable video path, fast-remuxing AC3/EAC3/DTS audio or MKV to MP4+AAC.
+
+    Video frames are copied without re-encoding (`-c:v copy`), so even a 2 GB film
+    converts its audio to stereo AAC in just a few seconds.
+    """
+    if not video_path.exists():
+        return video_path
+
+    playback_path = video_path.parent / "playback.mp4"
+    if playback_path.exists() and playback_path.stat().st_size > 0:
+        return playback_path
+
+    v_codec, a_codec = probe_media_codecs(video_path)
+    ext = video_path.suffix.lower()
+
+    needs_container_remux = ext in {".mkv"}
+    needs_audio_transcode = a_codec is not None and a_codec not in BROWSER_AUDIO_CODECS
+
+    if not needs_container_remux and not needs_audio_transcode:
+        return video_path
+
+    lock = _get_remux_lock(str(video_path.parent))
+    lock_file_path = video_path.parent / ".playback.lock"
+    with lock, lock_file_path.open("w") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            if playback_path.exists() and playback_path.stat().st_size > 0:
+                return playback_path
+
+            tmp_output = video_path.parent / f"playback.{os.getpid()}.tmp.mp4"
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                str(video_path),
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-c:v",
+                "copy",
+            ]
+            if v_codec in {"hevc", "h265"}:
+                cmd.extend(["-tag:v", "hvc1"])
+
+            if needs_audio_transcode:
+                cmd.extend(["-c:a", "aac", "-ac", "2", "-b:a", "192k"])
+            else:
+                cmd.extend(["-c:a", "copy"])
+
+            cmd.extend(["-movflags", "+faststart", str(tmp_output)])
+
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    timeout=timeout_seconds,
+                    check=False,
+                )
+                if proc.returncode == 0 and tmp_output.exists() and tmp_output.stat().st_size > 0:
+                    tmp_output.replace(playback_path)
+                    return playback_path
+            except (FileNotFoundError, subprocess.TimeoutExpired):
+                pass
+            finally:
+                tmp_output.unlink(missing_ok=True)
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+    return video_path
