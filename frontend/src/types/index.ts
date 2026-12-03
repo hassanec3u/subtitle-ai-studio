@@ -266,6 +266,15 @@ export interface SubtitleReplaceResponse {
 
 export type ExportFormat = "srt" | "vtt";
 export type ExportTrack = "translated" | "original" | "bilingual";
+export type VideoExportContainer = "mkv" | "mp4";
+
+export interface VideoSoftSubExportResponse {
+  filename: string;
+  container: VideoExportContainer;
+  file_size_bytes: number;
+  subtitle_tracks_added: number;
+  download_url: string;
+}
 
 export interface ExportCheckItem {
   key: string;

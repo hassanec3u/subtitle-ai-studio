@@ -2037,6 +2037,7 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
 
       <ExportDialog
         projectId={projectId}
+        hasServerVideo={project?.source_type === "video"}
         open={showExportDialog}
         onOpenChange={setShowExportDialog}
         onBeforeExport={async () => {

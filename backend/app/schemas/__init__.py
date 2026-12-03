@@ -1,5 +1,10 @@
 from app.schemas.dashboard import DashboardStats, DashboardSummary
-from app.schemas.export import ExportCheckItemRead, ExportCheckResponse
+from app.schemas.export import (
+    ExportCheckItemRead,
+    ExportCheckResponse,
+    VideoSoftSubExportRequest,
+    VideoSoftSubExportResponse,
+)
 from app.schemas.job import ProcessingJobRead
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
 from app.schemas.provider import (
@@ -69,4 +74,6 @@ __all__ = [
     "TimingShiftResponse",
     "TranslationBibleResponse",
     "VideoImportResponse",
+    "VideoSoftSubExportRequest",
+    "VideoSoftSubExportResponse",
 ]

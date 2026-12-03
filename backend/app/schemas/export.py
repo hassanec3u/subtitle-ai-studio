@@ -31,3 +31,18 @@ class ExportCheckResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     preview: str = ""
+
+
+class VideoSoftSubExportRequest(BaseModel):
+    container: Literal["mkv", "mp4"] = "mkv"
+    track: Literal["translated", "original", "bilingual"] = "translated"
+    include_original_track: bool = True
+    fallback_to_original: bool = True
+
+
+class VideoSoftSubExportResponse(BaseModel):
+    filename: str
+    container: Literal["mkv", "mp4"]
+    file_size_bytes: int
+    subtitle_tracks_added: int
+    download_url: str

@@ -5,14 +5,28 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.core.config import get_settings
-from app.models import JobStatus, JobType, ProcessingJob, Project, SubtitleEntry
-from app.schemas import ExportCheckItemRead, ExportCheckResponse
+from app.models import (
+    JobStatus,
+    JobType,
+    ProcessingJob,
+    Project,
+    ProjectSourceType,
+    SubtitleEntry,
+)
+from app.schemas import (
+    ExportCheckItemRead,
+    ExportCheckResponse,
+    VideoSoftSubExportRequest,
+    VideoSoftSubExportResponse,
+)
 from app.services.subtitle import sanitize_filename, validate_and_render_export
+from app.services.video import VideoProcessingError, mux_soft_subtitles
 
 router = APIRouter(prefix="/projects/{project_id}/export", tags=["Export"])
 
@@ -147,4 +161,154 @@ def download_project_export(
             "X-Export-Cues": str(report.exported_cues),
             "X-Export-Encoding": "UTF-8",
         },
+    )
+
+
+@router.post("/video", response_model=VideoSoftSubExportResponse)
+def export_video_with_soft_subtitles(
+    project_id: uuid.UUID,
+    payload: VideoSoftSubExportRequest,
+    db: Session = Depends(get_db),
+) -> VideoSoftSubExportResponse:
+    """Losslessly embed SRT subtitle track(s) directly inside the project's video (MKV or MP4)."""
+    project, entries = _load_project_and_entries(db, project_id)
+    if project.source_type != ProjectSourceType.VIDEO:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ce projet ne contient pas de fichier vidéo serveur (projet SRT uniquement).",
+        )
+
+    settings = get_settings()
+    video_path = settings.storage_root / "uploads" / str(project.id) / project.source_file
+    if not video_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Le fichier vidéo source est introuvable sur le serveur.",
+        )
+
+    primary_report = validate_and_render_export(
+        entries,
+        export_format="srt",
+        track=payload.track,
+        fallback_to_original=payload.fallback_to_original,
+    )
+    if not primary_report.can_export:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=" ".join(primary_report.errors) or "Export impossible : vérifiez les sous-titres.",
+        )
+
+    export_dir = settings.storage_root / "exports" / str(project.id)
+    export_dir.mkdir(parents=True, exist_ok=True)
+
+    primary_srt_path = export_dir / "_softsub_primary.srt"
+    primary_srt_path.write_bytes(primary_report.content.encode("utf-8"))
+
+    secondary_srt_path: Path | None = None
+    tracks_added = 1
+    if payload.include_original_track and payload.track != "original":
+        orig_report = validate_and_render_export(
+            entries,
+            export_format="srt",
+            track="original",
+            fallback_to_original=True,
+        )
+        if orig_report.can_export:
+            secondary_srt_path = export_dir / "_softsub_secondary.srt"
+            secondary_srt_path.write_bytes(orig_report.content.encode("utf-8"))
+            tracks_added = 2
+
+    stem = Path(sanitize_filename(project.name or project.source_file, fallback="video")).stem
+    suffix = (
+        project.target_language.lower()
+        if payload.track == "translated"
+        else project.source_language.lower()
+        if payload.track == "original"
+        else f"{project.source_language.lower()}_{project.target_language.lower()}"
+    )
+    out_filename = sanitize_filename(
+        f"{stem}_{suffix}_sub.{payload.container}",
+        fallback=f"video_sub.{payload.container}",
+    )
+    output_path = export_dir / out_filename
+
+    primary_lang = (
+        project.source_language if payload.track == "original" else project.target_language
+    )
+    primary_title = (
+        "Français"
+        if payload.track == "translated" and project.target_language.lower() == "fr"
+        else "Bilingue (VO + FR)"
+        if payload.track == "bilingual"
+        else f"Original ({project.source_language.upper()})"
+        if payload.track == "original"
+        else project.target_language.upper()
+    )
+
+    try:
+        mux_soft_subtitles(
+            video_path=video_path,
+            primary_srt_path=primary_srt_path,
+            output_path=output_path,
+            container=payload.container,
+            primary_language=primary_lang,
+            primary_title=primary_title,
+            secondary_srt_path=secondary_srt_path,
+            secondary_language=project.source_language,
+            secondary_title=f"Original ({project.source_language.upper()})",
+        )
+    except VideoProcessingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    finally:
+        primary_srt_path.unlink(missing_ok=True)
+        if secondary_srt_path is not None:
+            secondary_srt_path.unlink(missing_ok=True)
+
+    job = ProcessingJob(
+        project_id=project.id,
+        job_type=JobType.EXPORT,
+        status=JobStatus.COMPLETED,
+        progress=100,
+    )
+    db.add(job)
+    db.commit()
+
+    return VideoSoftSubExportResponse(
+        filename=out_filename,
+        container=payload.container,
+        file_size_bytes=output_path.stat().st_size,
+        subtitle_tracks_added=tracks_added,
+        download_url=f"/api/v1/projects/{project.id}/export/video/download/{out_filename}",
+    )
+
+
+@router.get("/video/download/{filename}")
+def download_exported_video(
+    project_id: uuid.UUID,
+    filename: str,
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    """Stream a prepared soft-sub video file safely from disk."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Projet introuvable.")
+
+    safe_name = sanitize_filename(filename, fallback="")
+    if not safe_name or safe_name != filename or Path(safe_name).suffix.lower() not in (".mkv", ".mp4"):
+        raise HTTPException(status_code=400, detail="Nom de fichier d'export invalide.")
+
+    settings = get_settings()
+    export_dir = (settings.storage_root / "exports" / str(project.id)).resolve()
+    target = (export_dir / safe_name).resolve()
+    if export_dir not in target.parents or not target.exists():
+        raise HTTPException(status_code=404, detail="Fichier vidéo exporté introuvable.")
+
+    media_type = "video/x-matroska" if target.suffix.lower() == ".mkv" else "video/mp4"
+    return FileResponse(
+        path=target,
+        media_type=media_type,
+        filename=safe_name,
     )

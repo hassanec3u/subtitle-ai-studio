@@ -16,6 +16,8 @@ import type {
   TimingShiftResponse,
   TranslationRegister,
   TranslationStyle,
+  VideoExportContainer,
+  VideoSoftSubExportResponse,
 } from "@/types";
 
 export const subtitlesService = {
@@ -219,4 +221,21 @@ export const subtitlesService = {
     });
     return `${API_BASE_URL}/projects/${projectId}/export?${query.toString()}`;
   },
+
+  exportVideoSoftSub: (
+    projectId: string,
+    payload: {
+      container: VideoExportContainer;
+      track: ExportTrack;
+      include_original_track: boolean;
+      fallback_to_original: boolean;
+    }
+  ) =>
+    apiFetch<VideoSoftSubExportResponse>(`/projects/${projectId}/export/video`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getVideoExportDownloadUrl: (projectId: string, filename: string) =>
+    `${API_BASE_URL}/projects/${projectId}/export/video/download/${encodeURIComponent(filename)}`,
 };

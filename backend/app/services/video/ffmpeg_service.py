@@ -344,3 +344,148 @@ def ensure_browser_playable_media(
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
 
     return video_path
+
+
+ISO639_2_FROM_1: dict[str, str] = {
+    "fr": "fre",
+    "en": "eng",
+    "es": "spa",
+    "de": "ger",
+    "it": "ita",
+    "pt": "por",
+    "ja": "jpn",
+    "ko": "kor",
+}
+
+
+def _to_iso639_2(lang: str | None) -> str:
+    if not lang:
+        return "und"
+    cleaned = lang.strip().lower()
+    if len(cleaned) == 3:
+        return cleaned
+    return ISO639_2_FROM_1.get(cleaned[:2], "und")
+
+
+def mux_soft_subtitles(
+    *,
+    video_path: Path,
+    primary_srt_path: Path,
+    output_path: Path,
+    container: str = "mkv",
+    primary_language: str = "fr",
+    primary_title: str = "Français",
+    secondary_srt_path: Path | None = None,
+    secondary_language: str | None = None,
+    secondary_title: str | None = None,
+    keep_existing_subtitles: bool = False,
+    timeout_seconds: int = 240,
+) -> Path:
+    """Instant lossless soft-sub remux (-c:v copy -c:a copy) embedding SRT tracks into MKV or MP4."""
+    if not video_path.exists():
+        raise VideoProcessingError("La vidéo source est introuvable sur le serveur.")
+    if not primary_srt_path.exists():
+        raise VideoProcessingError("Le fichier SRT à intégrer est introuvable.")
+
+    fmt = container.strip().lower()
+    if fmt not in ("mkv", "mp4"):
+        raise VideoProcessingError(f"Format conteneur non supporté : '{container}'.")
+
+    sub_codec = "srt" if fmt == "mkv" else "mov_text"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_output = output_path.parent / f"{output_path.stem}.{os.getpid()}.tmp.{fmt}"
+
+    def _build_cmd(transcode_audio_for_mp4: bool = False) -> list[str]:
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(video_path),
+            "-sub_charenc",
+            "UTF-8",
+            "-i",
+            str(primary_srt_path),
+        ]
+        if secondary_srt_path is not None:
+            cmd.extend(["-sub_charenc", "UTF-8", "-i", str(secondary_srt_path)])
+
+        cmd.extend(["-map", "0:v:0", "-map", "0:a?", "-map", "1:0"])
+        if secondary_srt_path is not None:
+            cmd.extend(["-map", "2:0"])
+        if keep_existing_subtitles:
+            cmd.extend(["-map", "0:s?"])
+
+        cmd.extend(["-c:v", "copy"])
+        if transcode_audio_for_mp4:
+            cmd.extend(["-c:a", "aac", "-ac", "2", "-b:a", "192k"])
+        else:
+            cmd.extend(["-c:a", "copy"])
+
+        cmd.extend(["-c:s", sub_codec])
+
+        primary_iso = _to_iso639_2(primary_language)
+        cmd.extend(
+            [
+                "-metadata:s:s:0",
+                f"language={primary_iso}",
+                "-metadata:s:s:0",
+                f"title={primary_title}",
+                "-disposition:s:0",
+                "default",
+            ]
+        )
+
+        if secondary_srt_path is not None:
+            sec_iso = _to_iso639_2(secondary_language)
+            cmd.extend(
+                [
+                    "-metadata:s:s:1",
+                    f"language={sec_iso}",
+                    "-metadata:s:s:1",
+                    f"title={secondary_title or 'Original'}",
+                    "-disposition:s:1",
+                    "0",
+                ]
+            )
+
+        if fmt == "mp4":
+            cmd.extend(["-movflags", "+faststart"])
+
+        cmd.append(str(tmp_output))
+        return cmd
+
+    try:
+        proc = subprocess.run(
+            _build_cmd(transcode_audio_for_mp4=False),
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+        if proc.returncode != 0 and fmt == "mp4":
+            tmp_output.unlink(missing_ok=True)
+            proc = subprocess.run(
+                _build_cmd(transcode_audio_for_mp4=True),
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+
+        if proc.returncode != 0 or not tmp_output.exists() or tmp_output.stat().st_size == 0:
+            err_detail = (proc.stderr or "").strip()[:300]
+            raise VideoProcessingError(
+                f"Échec du remuxage FFmpeg en {fmt.upper()}"
+                + (f" : {err_detail}" if err_detail else ".")
+            )
+
+        tmp_output.replace(output_path)
+        return output_path
+    except FileNotFoundError as exc:
+        raise VideoProcessingError("FFmpeg n'est pas installé dans l'environnement serveur.") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise VideoProcessingError("Le remuxage vidéo FFmpeg a expiré.") from exc
+    finally:
+        tmp_output.unlink(missing_ok=True)

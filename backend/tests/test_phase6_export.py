@@ -118,3 +118,111 @@ def test_export_empty_project_rejected(client: TestClient) -> None:
     assert dl.status_code == 422
 
     client.delete(f"/api/v1/projects/{pid}")
+
+
+def test_export_video_soft_sub_mkv_and_mp4(client: TestClient, tmp_path) -> None:
+    import subprocess
+    from app.services.video import probe_video_subtitles
+
+    # Create a tiny valid 2-second MP4 with real FFmpeg
+    sample_mp4 = tmp_path / "sample.mp4"
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=320x240:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=stereo",
+            "-shortest",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(sample_mp4),
+        ],
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0
+
+    srt_bytes = (
+        "1\n00:00:00,200 --> 00:00:01,500\nHello world!\n"
+    ).encode("utf-8")
+
+    imp = client.post(
+        "/api/v1/projects/import-video",
+        files={
+            "file": ("clip.mp4", sample_mp4.read_bytes(), "video/mp4"),
+            "srt_file": ("clip.srt", srt_bytes, "application/x-subrip"),
+        },
+        data={"name": "SoftSub Test Clip", "ai_provider": "openai"},
+    )
+    assert imp.status_code == 201
+    pid = imp.json()["project"]["id"]
+
+    # Add French translation to cue #1
+    cues = client.get(f"/api/v1/projects/{pid}/subtitles").json()["items"]
+    upd = client.patch(
+        f"/api/v1/projects/{pid}/subtitles/{cues[0]['id']}",
+        json={"translated_text": "Bonjour le monde !"},
+    )
+    assert upd.status_code == 200
+
+    # 1. Export MKV with FR (default) + EN (secondary)
+    mkv_resp = client.post(
+        f"/api/v1/projects/{pid}/export/video",
+        json={
+            "container": "mkv",
+            "track": "translated",
+            "include_original_track": True,
+            "fallback_to_original": True,
+        },
+    )
+    assert mkv_resp.status_code == 200
+    mkv_data = mkv_resp.json()
+    assert mkv_data["container"] == "mkv"
+    assert mkv_data["subtitle_tracks_added"] == 2
+    assert mkv_data["file_size_bytes"] > 0
+
+    mkv_dl = client.get(mkv_data["download_url"])
+    assert mkv_dl.status_code == 200
+    mkv_out = tmp_path / "downloaded.mkv"
+    mkv_out.write_bytes(mkv_dl.content)
+
+    tracks = probe_video_subtitles(mkv_out)
+    assert len(tracks) == 2
+    assert tracks[0].language == "fr"
+    assert tracks[0].is_default is True
+    assert tracks[1].language == "en"
+
+    # 2. Export MP4 with FR mov_text track
+    mp4_resp = client.post(
+        f"/api/v1/projects/{pid}/export/video",
+        json={
+            "container": "mp4",
+            "track": "translated",
+            "include_original_track": False,
+            "fallback_to_original": True,
+        },
+    )
+    assert mp4_resp.status_code == 200
+    mp4_data = mp4_resp.json()
+    assert mp4_data["subtitle_tracks_added"] == 1
+    mp4_dl = client.get(mp4_data["download_url"])
+    assert mp4_dl.status_code == 200
+    mp4_out = tmp_path / "downloaded.mp4"
+    mp4_out.write_bytes(mp4_dl.content)
+    mp4_tracks = probe_video_subtitles(mp4_out)
+    assert len(mp4_tracks) == 1
+    assert mp4_tracks[0].language == "fr"
+    assert mp4_tracks[0].codec_name == "mov_text"
+
+    # Cleanup
+    client.delete(f"/api/v1/projects/{pid}")
