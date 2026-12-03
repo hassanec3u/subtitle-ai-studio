@@ -77,7 +77,7 @@ def test_import_srt_list_edit_shift_and_cleanup(client: TestClient) -> None:
             "name": "Pilot Episode",
             "source_language": "auto",
             "target_language": "fr",
-            "ai_provider": "gemini",
+            "ai_provider": "openai",
             "translation_style": "natural",
             "translation_register": "neutral",
         },

@@ -53,15 +53,21 @@ def _serialize_provider(row: AIProvider, meta: ProviderMetadata) -> AIProviderRe
             connection_status = "key_error"
 
     config = dict(row.configuration or {})
-    selected_model = str(config.get("model") or meta.default_model)
+    raw_selected = str(config.get("model") or meta.default_model).strip()
+    selected_model = raw_selected if raw_selected.lower().startswith("gpt-6") else meta.default_model
     cached_models = config.get("cached_models")
+    filtered_cached = [
+        str(m).strip()
+        for m in (cached_models if isinstance(cached_models, list) else [])
+        if str(m).strip().lower().startswith("gpt-6")
+        and not any(
+            tok in str(m).strip().lower()
+            for tok in ("healthcare", "live", "realtime", "audio", "image", "rosalind")
+        )
+    ]
     merged_models: list[str] = []
     seen: set[str] = set()
-    sources = (
-        list(cached_models)
-        if isinstance(cached_models, list) and cached_models
-        else []
-    ) + list(meta.available_models) + [selected_model]
+    sources = list(meta.available_models) + filtered_cached + [selected_model]
     for m in sources:
         name = str(m).strip()
         if name and name not in seen:

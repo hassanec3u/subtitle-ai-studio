@@ -38,6 +38,9 @@ OPENAI_EXCLUDED_TOKENS = (
     "search-preview",
     "sora",
     "codex",
+    "healthcare",
+    "live",
+    "rosalind",
 )
 
 
@@ -104,13 +107,7 @@ class OpenAITranslationProvider(TranslationProvider):
                     continue
                 mid = str(item.get("id") or "").strip()
                 lower = mid.lower()
-                if not (
-                    lower.startswith("gpt-")
-                    or lower.startswith("o1")
-                    or lower.startswith("o3")
-                    or lower.startswith("o4")
-                    or lower.startswith("chatgpt-")
-                ):
+                if not lower.startswith("gpt-6"):
                     continue
                 if any(tok in lower for tok in OPENAI_EXCLUDED_TOKENS):
                     continue

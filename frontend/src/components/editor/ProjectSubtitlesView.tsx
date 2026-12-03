@@ -82,9 +82,7 @@ import type {
 } from "@/types";
 
 const PROVIDER_LABELS: Record<string, string> = {
-  gemini: "Google Gemini",
-  openai: "OpenAI",
-  anthropic: "Anthropic Claude",
+  openai: "OpenAI GPT-6",
 };
 
 const REVIEW_BADGE: Record<
@@ -121,7 +119,8 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
 
   const [data, setData] = useState<SubtitleListResponse | null>(null);
   const [providers, setProviders] = useState<AIProvider[]>([]);
-  const [selectedProvider, setSelectedProvider] = useState<string>("gemini");
+  // Always use OpenAI GPT-6
+  const [selectedProvider, setSelectedProvider] = useState<string>("openai");
   const [selectedModel, setSelectedModel] = useState<string>("");
   const [autosaveDelayMs, setAutosaveDelayMs] = useState<number>(1800);
 
@@ -212,7 +211,7 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
             : "all",
       });
       setData(res);
-      setSelectedProvider((prev) => prev || res.project.ai_provider);
+      setSelectedProvider("openai");
     } catch (err) {
       setError(
         err instanceof Error
@@ -271,9 +270,7 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
   }, [loadSubtitles, loadLatestProjectJobs]);
 
   useEffect(() => {
-    if (data?.project.ai_provider) {
-      setSelectedProvider(data.project.ai_provider);
-    }
+    setSelectedProvider("openai");
   }, [data?.project.ai_provider]);
 
   // Keep selectedModel synced when switching AI provider in the editor
@@ -994,34 +991,6 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
 
         {/* Right toolbar actions */}
         <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={selectedProvider}
-            onValueChange={setSelectedProvider}
-            disabled={isJobActive}
-          >
-            <SelectTrigger className="h-8 w-36 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(providers.length > 0
-                ? providers
-                : [
-                    { provider_name: "gemini", display_name: "Google Gemini", active: false },
-                    { provider_name: "openai", display_name: "OpenAI", active: false },
-                    { provider_name: "anthropic", display_name: "Anthropic Claude", active: false },
-                  ]
-              ).map((provider) => (
-                <SelectItem
-                  key={provider.provider_name}
-                  value={provider.provider_name}
-                  className="text-xs"
-                >
-                  {provider.display_name} {provider.active ? "· Actif" : "· Off"}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
           {activeProviderObj && activeProviderObj.available_models.length > 0 && (
             <Select
               value={selectedModel || activeProviderObj.selected_model}
@@ -1030,7 +999,7 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
             >
               <SelectTrigger
                 className="h-8 w-44 font-mono text-[11px]"
-                title="Modèle IA utilisé pour la traduction"
+                title="Modèle OpenAI GPT-6 utilisé pour la traduction"
               >
                 <SelectValue />
               </SelectTrigger>

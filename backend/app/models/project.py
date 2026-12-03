@@ -41,7 +41,7 @@ class Project(Base):
     )
     source_language: Mapped[str] = mapped_column(String(16), nullable=False, default="en")
     target_language: Mapped[str] = mapped_column(String(16), nullable=False, default="fr")
-    ai_provider: Mapped[str] = mapped_column(String(64), nullable=False, default="gemini")
+    ai_provider: Mapped[str] = mapped_column(String(64), nullable=False, default="openai")
     translation_style: Mapped[TranslationStyle] = mapped_column(
         Enum(TranslationStyle, native_enum=False, length=32),
         nullable=False,

@@ -43,52 +43,6 @@ def _sample_batch_request() -> TranslationBatchRequest:
     )
 
 
-def test_gemini_provider_translate_and_validate() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["x-goog-api-key"] == "gemini-key-test"
-        if request.method == "GET":
-            return httpx.Response(200, json={"name": "models/gemini-2.5-flash"})
-        body = json.loads(request.content.decode("utf-8"))
-        user_text = body["contents"][0]["parts"][0]["text"]
-        assert "start_time" not in user_text
-        assert "context_before" in user_text
-        return httpx.Response(
-            200,
-            json={
-                "candidates": [
-                    {
-                        "content": {
-                            "parts": [
-                                {
-                                    "text": json.dumps(
-                                        {
-                                            "translations": [
-                                                {"id": "cue-1", "translated_text": "Comment vas-tu ?"},
-                                                {"id": "cue-2", "translated_text": "Je vais bien, merci."},
-                                            ]
-                                        }
-                                    )
-                                }
-                            ]
-                        }
-                    }
-                ]
-            },
-        )
-
-    provider = GeminiTranslationProvider(
-        api_key="gemini-key-test",
-        model="gemini-2.5-flash",
-        transport=httpx.MockTransport(handler),
-    )
-    check = provider.validate_connection()
-    assert check.ok is True
-    assert check.status == "connected"
-
-    results = provider.translate(_sample_batch_request())
-    assert [r.translated_text for r in results] == ["Comment vas-tu ?", "Je vais bien, merci."]
-
-
 def test_openai_provider_translate_and_rate_limit() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == "Bearer sk-openai-test"
@@ -135,11 +89,11 @@ def test_openai_provider_translate_and_rate_limit() -> None:
     assert exc_info.value.retryable is True
 
 
-def test_anthropic_provider_handles_code_fenced_json() -> None:
+def test_openai_provider_handles_code_fenced_json() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["x-api-key"] == "sk-ant-test"
+        assert request.headers["authorization"] == "Bearer sk-openai-test"
         if request.method == "GET":
-            return httpx.Response(200, json={"data": []})
+            return httpx.Response(200, json={"id": "gpt-6-luna"})
         fenced = (
             "```json\n"
             + json.dumps(
@@ -152,10 +106,11 @@ def test_anthropic_provider_handles_code_fenced_json() -> None:
             )
             + "\n```"
         )
-        return httpx.Response(200, json={"content": [{"type": "text", "text": fenced}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": fenced}}]})
 
-    provider = AnthropicTranslationProvider(
-        api_key="sk-ant-test",
+    provider = OpenAITranslationProvider(
+        api_key="sk-openai-test",
+        model="gpt-6-luna",
         transport=httpx.MockTransport(handler),
     )
     assert provider.validate_connection().ok is True
@@ -299,7 +254,7 @@ def test_translate_endpoint_queues_job_and_guards_provider(
     imp = client.post(
         "/api/v1/projects/import-srt",
         files={"file": ("hello.srt", srt_content, "application/x-subrip")},
-        data={"name": "API Translate Test", "ai_provider": "gemini"},
+        data={"name": "API Translate Test", "ai_provider": "openai"},
     )
     assert imp.status_code == 201
     project_id = imp.json()["project"]["id"]
@@ -308,10 +263,10 @@ def test_translate_endpoint_queues_job_and_guards_provider(
     no_key_resp = client.post(f"/api/v1/projects/{project_id}/translate", json={"mode": "resume"})
     assert no_key_resp.status_code == 400
 
-    # Configure and activate Gemini key
+    # Configure and activate OpenAI key
     put_key = client.put(
-        "/api/v1/providers/gemini",
-        json={"api_key": "AIzaSy-test-key-123456", "active": True},
+        "/api/v1/providers/openai",
+        json={"api_key": "sk-openai-test-key-123456", "active": True},
     )
     assert put_key.status_code == 200
 
@@ -332,7 +287,7 @@ def test_translate_endpoint_queues_job_and_guards_provider(
 
     queued = client.post(
         f"/api/v1/projects/{project_id}/translate",
-        json={"mode": "resume", "model": "gemini-2.5-pro", "use_two_pass": True},
+        json={"mode": "resume", "model": "gpt-6.2-sol", "use_two_pass": True},
     )
     assert queued.status_code == 202
     assert queued.json()["status"] == "queued"
@@ -347,7 +302,7 @@ def test_translate_endpoint_queues_job_and_guards_provider(
     client.delete(f"/api/v1/projects/{project_id}")
 
 
-def test_fetch_remote_models_and_gpt5_omits_temperature() -> None:
+def test_fetch_remote_models_filters_gpt6_and_sets_reasoning_effort() -> None:
     seen_openai_payloads: list[dict] = []
 
     def openai_handler(request: httpx.Request) -> httpx.Response:
@@ -356,12 +311,14 @@ def test_fetch_remote_models_and_gpt5_omits_temperature() -> None:
                 200,
                 json={
                     "data": [
+                        {"id": "gpt-6-luna"},
+                        {"id": "gpt-6.1-terra"},
+                        {"id": "gpt-6.2-sol"},
+                        {"id": "gpt-6.2-sol-healthcare"},
                         {"id": "gpt-5"},
-                        {"id": "gpt-5-mini"},
                         {"id": "gpt-4.1"},
                         {"id": "whisper-1"},
-                        {"id": "text-embedding-3-large"},
-                        {"id": "gpt-4o-realtime-preview"},
+                        {"id": "gpt-live-1.1"},
                         {"id": "o4-mini"},
                     ]
                 },
@@ -388,85 +345,36 @@ def test_fetch_remote_models_and_gpt5_omits_temperature() -> None:
             },
         )
 
-    openai_provider = OpenAITranslationProvider(
-        api_key="sk-test",
-        model="gpt-5",
-        transport=httpx.MockTransport(openai_handler),
-    )
-    openai_models = openai_provider.fetch_remote_models()
-    assert "gpt-5" in openai_models
-    assert "o4-mini" in openai_models
-    assert "whisper-1" not in openai_models
-    assert "text-embedding-3-large" not in openai_models
-    assert "gpt-4o-realtime-preview" not in openai_models
-
-    openai_provider.translate(_sample_batch_request())
-    assert len(seen_openai_payloads) == 1
-    assert "temperature" not in seen_openai_payloads[0]
-
     gpt6_provider = OpenAITranslationProvider(
         api_key="sk-test",
         model="gpt-6-luna",
         transport=httpx.MockTransport(openai_handler),
     )
+    openai_models = gpt6_provider.fetch_remote_models()
+    assert "gpt-6-luna" in openai_models
+    assert "gpt-6.1-terra" in openai_models
+    assert "gpt-6.2-sol" in openai_models
+    assert "gpt-6.2-sol-healthcare" not in openai_models
+    assert "gpt-5" not in openai_models
+    assert "gpt-4.1" not in openai_models
+    assert "gpt-live-1.1" not in openai_models
+    assert "o4-mini" not in openai_models
+
     gpt6_provider.translate(_sample_batch_request())
-    assert len(seen_openai_payloads) == 2
-    assert "temperature" not in seen_openai_payloads[1]
-    assert seen_openai_payloads[1].get("reasoning_effort") == "low"
-
-    def gemini_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "models": [
-                    {
-                        "name": "models/gemini-2.5-pro",
-                        "supportedGenerationMethods": ["generateContent"],
-                    },
-                    {
-                        "name": "models/text-embedding-004",
-                        "supportedGenerationMethods": ["embedContent"],
-                    },
-                ]
-            },
-        )
-
-    gemini_provider = GeminiTranslationProvider(
-        api_key="gemini-test",
-        transport=httpx.MockTransport(gemini_handler),
-    )
-    assert gemini_provider.fetch_remote_models() == ["gemini-2.5-pro"]
-
-    def anthropic_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "data": [
-                    {"id": "claude-sonnet-4-20250514"},
-                    {"id": "claude-opus-4-20250514"},
-                ]
-            },
-        )
-
-    anthropic_provider = AnthropicTranslationProvider(
-        api_key="sk-ant-test",
-        transport=httpx.MockTransport(anthropic_handler),
-    )
-    assert anthropic_provider.fetch_remote_models() == [
-        "claude-sonnet-4-20250514",
-        "claude-opus-4-20250514",
-    ]
+    assert len(seen_openai_payloads) == 1
+    assert "temperature" not in seen_openai_payloads[0]
+    assert seen_openai_payloads[0].get("reasoning_effort") == "low"
 
 
 def test_custom_model_can_be_saved_via_providers_api(client: TestClient) -> None:
     resp = client.put(
         "/api/v1/providers/openai",
-        json={"selected_model": "gpt-5.2-custom-preview"},
+        json={"selected_model": "gpt-6.3-custom-preview"},
     )
     assert resp.status_code == 200
     body = resp.json()
-    assert body["selected_model"] == "gpt-5.2-custom-preview"
-    assert "gpt-5.2-custom-preview" in body["available_models"]
+    assert body["selected_model"] == "gpt-6.3-custom-preview"
+    assert "gpt-6.3-custom-preview" in body["available_models"]
 
 
 class _TwoPassProvider(TranslationProvider):

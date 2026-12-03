@@ -46,8 +46,8 @@ export function ProvidersView() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Moteurs IA"
-        description="Configurez vos fournisseurs de traduction (Google Gemini, OpenAI, Anthropic Claude) de façon indépendante selon le Provider Pattern."
+        title="Moteur IA · OpenAI GPT-6"
+        description="Configurez votre clé API OpenAI et choisissez votre modèle GPT-6 par défaut (Luna, Terra, Sol, Astra)."
       />
 
       {error && <ApiErrorBanner message={error} onRetry={loadProviders} />}
@@ -59,23 +59,23 @@ export function ProvidersView() {
           <span className="font-medium text-foreground">
             Stockage chiffré côté serveur :
           </span>{" "}
-          vos clés API sont chiffrées avec Fernet (`ENCRYPTION_KEY`) dans PostgreSQL et ne sont jamais renvoyées en clair au navigateur. Seul un aperçu masqué est affiché dans l&apos;interface.
+          votre clé API OpenAI est chiffrée avec Fernet (`ENCRYPTION_KEY`) dans PostgreSQL et n&apos;est jamais renvoyée en clair au navigateur. Seul un aperçu masqué est affiché dans l&apos;interface.
         </p>
       </div>
 
-      {/* Providers grid */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        {loading
-          ? Array.from({ length: 3 }).map((_, idx) => (
-              <Skeleton key={idx} className="h-[320px] rounded-lg" />
-            ))
-          : providers.map((provider) => (
-              <ProviderCard
-                key={provider.provider_name}
-                provider={provider}
-                onUpdated={handleUpdated}
-              />
-            ))}
+      {/* Single OpenAI GPT-6 provider card */}
+      <div className="max-w-2xl">
+        {loading ? (
+          <Skeleton className="h-[340px] rounded-lg" />
+        ) : (
+          providers.map((provider) => (
+            <ProviderCard
+              key={provider.provider_name}
+              provider={provider}
+              onUpdated={handleUpdated}
+            />
+          ))
+        )}
       </div>
     </div>
   );

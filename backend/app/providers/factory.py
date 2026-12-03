@@ -2,16 +2,12 @@ from __future__ import annotations
 
 import httpx
 
-from app.providers.anthropic_provider import AnthropicTranslationProvider
 from app.providers.base import TranslationProvider
-from app.providers.gemini import GeminiTranslationProvider
 from app.providers.openai_provider import OpenAITranslationProvider
 
 
 PROVIDER_CLASSES: dict[str, type[TranslationProvider]] = {
-    "gemini": GeminiTranslationProvider,
     "openai": OpenAITranslationProvider,
-    "anthropic": AnthropicTranslationProvider,
 }
 
 

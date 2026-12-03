@@ -41,7 +41,7 @@ def test_project_crud_and_dashboard_reflection(client: TestClient) -> None:
             "source_type": "srt",
             "source_language": "en",
             "target_language": "fr",
-            "ai_provider": "gemini",
+            "ai_provider": "openai",
             "translation_style": "natural",
             "translation_register": "neutral",
         },
@@ -50,7 +50,7 @@ def test_project_crud_and_dashboard_reflection(client: TestClient) -> None:
     created = create_resp.json()
     project_id = created["id"]
     assert created["status"] == "pending"
-    assert created["ai_provider"] == "gemini"
+    assert created["ai_provider"] == "openai"
 
     # Verify it shows up on dashboard
     dash_resp = client.get("/api/v1/dashboard/summary")
@@ -66,11 +66,11 @@ def test_project_crud_and_dashboard_reflection(client: TestClient) -> None:
     # Update project
     patch_resp = client.patch(
         f"/api/v1/projects/{project_id}",
-        json={"name": "Documentaire Arte - Ep. 01 (FR)", "ai_provider": "anthropic"},
+        json={"name": "Documentaire Arte - Ep. 01 (FR)", "ai_provider": "openai"},
     )
     assert patch_resp.status_code == 200
     assert patch_resp.json()["name"] == "Documentaire Arte - Ep. 01 (FR)"
-    assert patch_resp.json()["ai_provider"] == "anthropic"
+    assert patch_resp.json()["ai_provider"] == "openai"
 
     # Delete project
     del_resp = client.delete(f"/api/v1/projects/{project_id}")
@@ -84,7 +84,7 @@ def test_providers_security_and_toggle(client: TestClient) -> None:
     list_resp = client.get("/api/v1/providers")
     assert list_resp.status_code == 200
     providers = list_resp.json()
-    assert {p["provider_name"] for p in providers} == {"gemini", "openai", "anthropic"}
+    assert {p["provider_name"] for p in providers} == {"openai"}
 
     # Cannot enable provider without API key
     bad_toggle = client.patch("/api/v1/providers/openai/toggle", json={"active": True})
@@ -94,13 +94,13 @@ def test_providers_security_and_toggle(client: TestClient) -> None:
     secret_key = "sk-live-super-secret-key-9999"
     update_resp = client.put(
         "/api/v1/providers/openai",
-        json={"api_key": secret_key, "selected_model": "gpt-4.1", "active": True},
+        json={"api_key": secret_key, "selected_model": "gpt-6.2-sol", "active": True},
     )
     assert update_resp.status_code == 200
     updated = update_resp.json()
     assert updated["has_api_key"] is True
     assert updated["active"] is True
-    assert updated["selected_model"] == "gpt-4.1"
+    assert updated["selected_model"] == "gpt-6.2-sol"
     assert updated["masked_api_key"] == "sk-l••••••••9999"
     assert secret_key not in update_resp.text
 
@@ -127,7 +127,7 @@ def test_settings_read_update_and_reset_prompt(client: TestClient) -> None:
     put_resp = client.put(
         "/api/v1/settings",
         json={
-            "default_ai_provider": "anthropic",
+            "default_ai_provider": "openai",
             "default_translation_style": "cinematic",
             "default_translation_register": "casual",
             "max_chars_per_line": 44,
@@ -137,7 +137,7 @@ def test_settings_read_update_and_reset_prompt(client: TestClient) -> None:
     )
     assert put_resp.status_code == 200
     updated = put_resp.json()
-    assert updated["default_ai_provider"] == "anthropic"
+    assert updated["default_ai_provider"] == "openai"
     assert updated["default_translation_style"] == "cinematic"
     assert updated["max_chars_per_line"] == 44
 

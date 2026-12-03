@@ -158,7 +158,7 @@ def test_video_with_embedded_srt_extracts_instantly_and_switches_tracks(
             "name": "Movie Embedded Subs",
             "source_language": "en",
             "target_language": "fr",
-            "ai_provider": "gemini",
+            "ai_provider": "openai",
         },
     )
     assert resp.status_code == 201, resp.text

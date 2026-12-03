@@ -12,7 +12,7 @@ def test_search_and_replace_subtitles_endpoint(client: TestClient) -> None:
     imp = client.post(
         "/api/v1/projects/import-srt",
         files={"file": ("dialog.srt", srt_bytes, "application/x-subrip")},
-        data={"name": "Replace Test", "ai_provider": "gemini"},
+        data={"name": "Replace Test", "ai_provider": "openai"},
     )
     assert imp.status_code == 201
     pid = imp.json()["project"]["id"]
@@ -66,7 +66,7 @@ def test_subtitle_create_delete_renumbering_and_job_history_delete(
     imp = client.post(
         "/api/v1/projects/import-srt",
         files={"file": ("crud.srt", srt_bytes, "application/x-subrip")},
-        data={"name": "CRUD Test", "ai_provider": "gemini"},
+        data={"name": "CRUD Test", "ai_provider": "openai"},
     )
     assert imp.status_code == 201
     pid = imp.json()["project"]["id"]

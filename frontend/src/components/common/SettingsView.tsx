@@ -186,7 +186,7 @@ export function SettingsView() {
               <div className="space-y-1.5">
                 <Label>Moteur IA par défaut</Label>
                 <Select
-                  value={settings.default_ai_provider}
+                  value="openai"
                   onValueChange={(value) =>
                     setSettings({ ...settings, default_ai_provider: value })
                   }
@@ -195,9 +195,7 @@ export function SettingsView() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="gemini">Google Gemini</SelectItem>
-                    <SelectItem value="openai">OpenAI</SelectItem>
-                    <SelectItem value="anthropic">Anthropic Claude</SelectItem>
+                    <SelectItem value="openai">OpenAI GPT-6</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

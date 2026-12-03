@@ -88,7 +88,7 @@ export function NewProjectView() {
   const [projectName, setProjectName] = useState("");
   const [sourceLanguage, setSourceLanguage] = useState("en");
   const [targetLanguage, setTargetLanguage] = useState("fr");
-  const [aiProvider, setAiProvider] = useState("gemini");
+  const [aiProvider, setAiProvider] = useState("openai");
   const [translationStyle, setTranslationStyle] =
     useState<TranslationStyle>("natural");
   const [translationRegister, setTranslationRegister] =
@@ -615,7 +615,7 @@ export function NewProjectView() {
 
               <div className="space-y-1.5">
                 <Label>Moteur IA assigné</Label>
-                <Select value={aiProvider} onValueChange={setAiProvider}>
+                <Select value="openai" onValueChange={setAiProvider}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
@@ -624,18 +624,8 @@ export function NewProjectView() {
                       ? providers
                       : [
                           {
-                            provider_name: "gemini",
-                            display_name: "Google Gemini",
-                            active: false,
-                          },
-                          {
                             provider_name: "openai",
-                            display_name: "OpenAI",
-                            active: false,
-                          },
-                          {
-                            provider_name: "anthropic",
-                            display_name: "Anthropic Claude",
+                            display_name: "OpenAI GPT-6",
                             active: false,
                           },
                         ]

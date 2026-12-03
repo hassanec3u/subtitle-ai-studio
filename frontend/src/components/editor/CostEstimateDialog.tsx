@@ -157,7 +157,7 @@ export function CostEstimateDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <BarChart3 className="h-4 w-4 text-primary" />
-            Analytique & Estimation de coût par modèle
+            Analytique & Estimation de coût · OpenAI GPT-6
           </DialogTitle>
           <DialogDescription>
             Calculé à partir des sous-titres réels de cette vidéo (caractères sources,

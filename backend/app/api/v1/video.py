@@ -78,7 +78,7 @@ async def import_video_with_embedded_subtitles(
     name: str | None = Form(default=None),
     source_language: str = Form(default="auto"),
     target_language: str = Form(default="fr"),
-    ai_provider: str = Form(default="gemini"),
+    ai_provider: str = Form(default="openai"),
     translation_style: TranslationStyle = Form(default=TranslationStyle.NATURAL),
     translation_register: TranslationRegister = Form(default=TranslationRegister.NEUTRAL),
     subtitle_index: int | None = Form(default=None),

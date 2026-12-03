@@ -17,9 +17,7 @@ import { formatRelativeDate, getLanguageLabel } from "@/lib/utils";
 import type { Project } from "@/types";
 
 const PROVIDER_LABELS: Record<string, string> = {
-  gemini: "Google Gemini",
-  openai: "OpenAI",
-  anthropic: "Anthropic Claude",
+  openai: "OpenAI GPT-6",
 };
 
 interface ProjectRowProps {

@@ -49,12 +49,12 @@ def resolve_configured_provider(
     require_active: bool = True,
     model_override: str | None = None,
 ) -> tuple[TranslationProvider, str]:
-    """Load, decrypt, and instantiate a configured TranslationProvider from PostgreSQL."""
-    meta = PROVIDER_CATALOG.get(provider_name)
-    if meta is None:
-        raise TranslationSetupError(f"Moteur IA inconnu : '{provider_name}'.")
+    """Load, decrypt, and instantiate the configured OpenAI GPT-6 provider from PostgreSQL."""
+    # Automatically normalize any legacy project provider (gemini/anthropic) to openai
+    effective_provider = provider_name if provider_name in PROVIDER_CATALOG else "openai"
+    meta = PROVIDER_CATALOG[effective_provider]
 
-    row = db.scalar(select(AIProvider).where(AIProvider.provider_name == provider_name))
+    row = db.scalar(select(AIProvider).where(AIProvider.provider_name == effective_provider))
     if row is None or not row.encrypted_api_key:
         raise TranslationSetupError(
             f"Aucune clé API n'est configurée pour {meta.display_name}. "
@@ -74,15 +74,21 @@ def resolve_configured_provider(
         ) from exc
 
     config = dict(row.configuration or {})
+    raw_stored_model = str(config.get("model") or meta.default_model).strip()
+    stored_model = (
+        raw_stored_model
+        if raw_stored_model.lower().startswith("gpt-6")
+        else meta.default_model
+    )
     selected_model = (
         model_override.strip()
         if model_override and model_override.strip()
-        else str(config.get("model") or meta.default_model)
+        else stored_model
     )
     temperature = float(config.get("temperature", 0.2))
 
     provider = build_translation_provider(
-        provider_name=provider_name,
+        provider_name=effective_provider,
         api_key=api_key,
         model=selected_model,
         temperature=temperature,

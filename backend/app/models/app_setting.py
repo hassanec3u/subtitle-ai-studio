@@ -26,7 +26,7 @@ class AppSetting(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     default_source_language: Mapped[str] = mapped_column(String(16), nullable=False, default="en")
     default_target_language: Mapped[str] = mapped_column(String(16), nullable=False, default="fr")
-    default_ai_provider: Mapped[str] = mapped_column(String(64), nullable=False, default="gemini")
+    default_ai_provider: Mapped[str] = mapped_column(String(64), nullable=False, default="openai")
     default_translation_style: Mapped[TranslationStyle] = mapped_column(
         Enum(TranslationStyle, native_enum=False, length=32),
         nullable=False,

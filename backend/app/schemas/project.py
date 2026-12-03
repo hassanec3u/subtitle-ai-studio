@@ -19,7 +19,7 @@ class ProjectCreate(BaseModel):
     source_type: ProjectSourceType = ProjectSourceType.SRT
     source_language: str = Field(default="en", min_length=2, max_length=16)
     target_language: str = Field(default="fr", min_length=2, max_length=16)
-    ai_provider: str = Field(default="gemini", min_length=2, max_length=64)
+    ai_provider: str = Field(default="openai", min_length=2, max_length=64)
     translation_style: TranslationStyle = TranslationStyle.NATURAL
     translation_register: TranslationRegister = TranslationRegister.NEUTRAL
 

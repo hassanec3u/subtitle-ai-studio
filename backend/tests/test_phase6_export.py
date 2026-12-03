@@ -15,7 +15,7 @@ def test_export_srt_vtt_validation_roundtrip_and_cleanup(client: TestClient) -> 
     imp = client.post(
         "/api/v1/projects/import-srt",
         files={"file": ("scene01.srt", srt_source, "application/x-subrip")},
-        data={"name": "Film Français — Scène 01", "ai_provider": "gemini"},
+        data={"name": "Film Français — Scène 01", "ai_provider": "openai"},
     )
     assert imp.status_code == 201
     pid = imp.json()["project"]["id"]
@@ -104,7 +104,7 @@ def test_export_empty_project_rejected(client: TestClient) -> None:
             "name": "Empty Draft",
             "source_file": "empty.srt",
             "source_type": "srt",
-            "ai_provider": "gemini",
+            "ai_provider": "openai",
         },
     )
     assert created.status_code == 201

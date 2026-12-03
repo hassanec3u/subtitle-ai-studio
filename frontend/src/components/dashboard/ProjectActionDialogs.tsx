@@ -144,14 +144,12 @@ export function EditProjectDialog({
 
           <div className="space-y-1.5">
             <Label>Moteur IA</Label>
-            <Select value={aiProvider} onValueChange={setAiProvider}>
+            <Select value="openai" onValueChange={setAiProvider}>
               <SelectTrigger className="h-9 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="gemini">Google Gemini</SelectItem>
-                <SelectItem value="openai">OpenAI</SelectItem>
-                <SelectItem value="anthropic">Anthropic Claude</SelectItem>
+                <SelectItem value="openai">OpenAI GPT-6</SelectItem>
               </SelectContent>
             </Select>
           </div>

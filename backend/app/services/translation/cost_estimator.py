@@ -77,19 +77,16 @@ _EXACT_PRICING: dict[str, ModelPricingInfo] = {
     "claude-opus-4-20250514": ModelPricingInfo(15.00, 75.00, 1.50, "premium", 1.0, 4.2, "Ultra premium (très cher)"),
 }
 
-# Curated comparison roster shown in the analytics comparator
+# Curated comparison roster shown in the analytics comparator (OpenAI GPT-6 lineup)
 _COMPARISON_ROSTER: tuple[tuple[str, str], ...] = (
     ("openai", "gpt-6-luna"),
-    ("openai", "gpt-4.1-mini"),
+    ("openai", "gpt-6.2-luna"),
     ("openai", "gpt-6.1-terra"),
-    ("openai", "gpt-4.1"),
+    ("openai", "gpt-6-sol"),
+    ("openai", "gpt-6.1-sol"),
     ("openai", "gpt-6.2-sol"),
+    ("openai", "gpt-6-astra"),
     ("openai", "gpt-6.2-astra"),
-    ("gemini", "gemini-2.5-flash-lite"),
-    ("gemini", "gemini-2.5-flash"),
-    ("gemini", "gemini-2.5-pro"),
-    ("anthropic", "claude-3-5-haiku-20241022"),
-    ("anthropic", "claude-sonnet-4-20250514"),
 )
 
 
@@ -246,10 +243,11 @@ def estimate_project_translation_cost(
         name for name, row in provider_rows.items() if row.active and row.encrypted_api_key
     }
 
-    target_provider = (provider_override or project.ai_provider or "openai").strip()
-    meta = PROVIDER_CATALOG.get(target_provider) or PROVIDER_CATALOG["openai"]
+    target_provider = "openai"
+    meta = PROVIDER_CATALOG["openai"]
     row = provider_rows.get(target_provider)
-    configured_model = str((row.configuration or {}).get("model") or meta.default_model) if row else meta.default_model
+    raw_configured = str((row.configuration or {}).get("model") or meta.default_model).strip() if row else meta.default_model
+    configured_model = raw_configured if raw_configured.lower().startswith("gpt-6") else meta.default_model
     target_model = (model_override.strip() if model_override and model_override.strip() else configured_model)
 
     total_cues = len(entries)
