@@ -14,6 +14,7 @@ from app.models import (
     JobStatus,
     ProcessingJob,
     Project,
+    ProjectSourceType,
     ProjectStatus,
     ReviewStatus,
     Series,
@@ -664,6 +665,25 @@ def run_project_translation_job(
         project.updated_at = utcnow()
         db.commit()
         db.refresh(job)
+
+        # Bonus: pre-warm browser playback cache (AC3/MKV -> AAC) in the background so "Regarder" is instant
+        if project.source_type == ProjectSourceType.VIDEO:
+            try:
+                from app.services.subtitle.storage import (
+                    resolve_project_playback_cache_dir,
+                    resolve_project_video_path,
+                )
+                from app.services.video import schedule_playback_prewarm
+
+                video_path = resolve_project_video_path(project)
+                schedule_playback_prewarm(
+                    video_path,
+                    cache_dir=resolve_project_playback_cache_dir(project.id),
+                    delay_seconds=0.0,
+                )
+            except Exception:
+                pass
+
         return job
 
     except Exception as exc:

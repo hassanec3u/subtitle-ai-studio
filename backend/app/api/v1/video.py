@@ -4,9 +4,9 @@ import mimetypes
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
@@ -42,6 +42,7 @@ from app.services.video import (
     ensure_browser_playable_media,
     extract_embedded_subtitle_srt,
     probe_video_subtitles,
+    schedule_playback_prewarm,
     select_best_subtitle_track,
 )
 
@@ -382,13 +383,37 @@ def switch_extracted_subtitle_track(
     )
 
 
+def _prewarm_next_series_episode(db: Session, current_project: Project) -> None:
+    """Silently pre-warm playback.mp4 for episode N+1 while the user watches episode N."""
+    if current_project.series_id is None:
+        return
+    siblings = list(
+        db.scalars(
+            select(Project)
+            .where(Project.series_id == current_project.series_id)
+            .order_by(Project.episode_number.asc().nulls_last(), Project.created_at.asc())
+        ).all()
+    )
+    for idx, ep in enumerate(siblings):
+        if ep.id == current_project.id and idx + 1 < len(siblings):
+            next_ep = siblings[idx + 1]
+            if next_ep.source_type == ProjectSourceType.VIDEO:
+                next_video_path = resolve_project_video_path(next_ep)
+                schedule_playback_prewarm(
+                    next_video_path,
+                    cache_dir=resolve_project_playback_cache_dir(next_ep.id),
+                    delay_seconds=4.0,
+                )
+            break
+
+
 @router.get("/projects/{project_id}/media")
 def stream_project_media(
     project_id: uuid.UUID,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> FileResponse:
     """Serve the uploaded video file with native Range header support for playback."""
-    settings = get_settings()
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
@@ -403,6 +428,15 @@ def stream_project_media(
         video_path,
         cache_dir=resolve_project_playback_cache_dir(project.id),
     )
+
+    # On initial playback open, silently pre-warm the next episode in the series (N+1)
+    range_header = request.headers.get("range")
+    if project.series_id is not None and (not range_header or range_header.startswith("bytes=0-")):
+        try:
+            _prewarm_next_series_episode(db, project)
+        except Exception:
+            pass
+
     ext = playable_path.suffix.lower()
     media_type = (
         VIDEO_MEDIA_TYPES.get(ext)

@@ -268,3 +268,62 @@ def test_playback_cache_prunes_over_5_files_and_over_48h_ttl(tmp_path: Path) -> 
     # Original non-cache files untouched everywhere
     for name in ages_hours:
         assert (uploads / name / "source.srt").exists()
+
+
+def test_stream_episode_prewarms_next_episode_and_deduplicates(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api.v1 import video as video_api
+    from app.core.config import get_settings
+    from app.services.video import schedule_playback_prewarm
+
+    lib_root = tmp_path / "Videos"
+    season_dir = lib_root / "Show S01"
+    season_dir.mkdir(parents=True)
+
+    ep1 = season_dir / "Show - S01 E01.mp4"
+    ep2 = season_dir / "Show - S01 E02.mp4"
+    ep1.write_bytes(b"fake-video-1")
+    ep2.write_bytes(b"fake-video-2")
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "media_library_root", lib_root)
+
+    imp = client.post(
+        "/api/v1/library/import-folder",
+        json={"folder_path": "Show S01"},
+    )
+    assert imp.status_code == 200, imp.text
+    episodes = imp.json()["series"]["episodes"]
+    assert len(episodes) == 2
+
+    scheduled: list[tuple[Path, float]] = []
+
+    def _capture_prewarm(
+        video_path: Path | None,
+        *,
+        cache_dir: Path | None = None,
+        delay_seconds: float = 0.0,
+    ) -> bool:
+        if video_path is not None:
+            scheduled.append((video_path, delay_seconds))
+        return True
+
+    monkeypatch.setattr(video_api, "schedule_playback_prewarm", _capture_prewarm)
+    monkeypatch.setattr(
+        video_api,
+        "ensure_browser_playable_media",
+        lambda path, cache_dir=None: path,
+    )
+
+    resp = client.get(f"/api/v1/projects/{episodes[0]['id']}/media")
+    assert resp.status_code == 200
+    assert len(scheduled) == 1
+    assert scheduled[0][0] == ep2.resolve()
+    assert scheduled[0][1] == 4.0
+
+    # Verify schedule_playback_prewarm returns False immediately when playback.mp4 already exists
+    cached_dir = tmp_path / "already_cached"
+    cached_dir.mkdir()
+    (cached_dir / "playback.mp4").write_bytes(b"ready")
+    assert schedule_playback_prewarm(ep2, cache_dir=cached_dir) is False

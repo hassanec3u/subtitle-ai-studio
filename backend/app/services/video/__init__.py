@@ -10,6 +10,7 @@ from app.services.video.ffmpeg_service import (
     probe_media_codecs,
     probe_video_subtitles,
     prune_playback_cache,
+    schedule_playback_prewarm,
     select_best_subtitle_track,
 )
 
@@ -25,5 +26,6 @@ __all__ = [
     "probe_media_codecs",
     "probe_video_subtitles",
     "prune_playback_cache",
+    "schedule_playback_prewarm",
     "select_best_subtitle_track",
 ]

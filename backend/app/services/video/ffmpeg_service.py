@@ -6,6 +6,7 @@ import os
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -218,6 +219,52 @@ _REMUX_LOCKS: dict[str, threading.Lock] = {}
 _REMUX_LOCKS_GUARD = threading.Lock()
 _LAST_PRUNE_TS: float = 0.0
 _PRUNE_LOCK = threading.Lock()
+_PREWARM_IN_FLIGHT: set[str] = set()
+_PREWARM_LOCK = threading.Lock()
+_PREWARM_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="playback-prewarm")
+
+
+def schedule_playback_prewarm(
+    video_path: Path | None,
+    *,
+    cache_dir: Path | None = None,
+    delay_seconds: float = 0.0,
+) -> bool:
+    """Queue a single non-blocking background remux (AC3/MKV -> playback.mp4) if not already cached.
+
+    Uses a single-worker pool so at most one background FFmpeg remux runs at a time,
+    keeping CPU/disk completely smooth while the user watches the current episode.
+    Returns True if a new pre-warm job was scheduled, False if skipped/already cached.
+    """
+    if video_path is None or not video_path.exists():
+        return False
+
+    target_dir = cache_dir if cache_dir is not None else video_path.parent
+    playback_path = target_dir / "playback.mp4"
+    if playback_path.exists() and playback_path.stat().st_size > 0:
+        return False
+
+    key = str(target_dir.resolve())
+    with _PREWARM_LOCK:
+        if key in _PREWARM_IN_FLIGHT:
+            return False
+        _PREWARM_IN_FLIGHT.add(key)
+
+    def _run() -> None:
+        try:
+            if delay_seconds > 0:
+                time.sleep(delay_seconds)
+            if playback_path.exists() and playback_path.stat().st_size > 0:
+                return
+            ensure_browser_playable_media(video_path, cache_dir=cache_dir)
+        except Exception:
+            pass
+        finally:
+            with _PREWARM_LOCK:
+                _PREWARM_IN_FLIGHT.discard(key)
+
+    _PREWARM_EXECUTOR.submit(_run)
+    return True
 
 
 def prune_playback_cache(
