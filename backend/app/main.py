@@ -19,7 +19,7 @@ def bootstrap_storage() -> None:
     settings = get_settings()
     for subdir in ("uploads", "audio", "exports"):
         (settings.storage_root / subdir).mkdir(parents=True, exist_ok=True)
-    prune_playback_cache()
+    prune_playback_cache(purge_all_tmp=True)
 
 
 def bootstrap_database() -> None:

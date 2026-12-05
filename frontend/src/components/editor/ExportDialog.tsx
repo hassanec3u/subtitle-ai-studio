@@ -7,6 +7,7 @@ import {
   Download,
   FileCode2,
   Film,
+  FolderCheck,
   Loader2,
   XCircle,
   Zap,
@@ -36,6 +37,7 @@ import type {
   ExportCheckReport,
   ExportFormat,
   ExportTrack,
+  SaveSiblingSrtResponse,
   VideoExportContainer,
   VideoSoftSubExportResponse,
 } from "@/types";
@@ -43,6 +45,7 @@ import type {
 interface ExportDialogProps {
   projectId: string;
   hasServerVideo?: boolean;
+  isLinkedLibrary?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onBeforeExport?: () => Promise<void>;
@@ -61,6 +64,7 @@ function formatFileSize(bytes: number): string {
 export function ExportDialog({
   projectId,
   hasServerVideo = false,
+  isLinkedLibrary = false,
   open,
   onOpenChange,
   onBeforeExport,
@@ -76,6 +80,9 @@ export function ExportDialog({
   const [report, setReport] = useState<ExportCheckReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [savingSibling, setSavingSibling] = useState(false);
+  const [siblingResult, setSiblingResult] =
+    useState<SaveSiblingSrtResponse | null>(null);
   const [muxingVideo, setMuxingVideo] = useState(false);
   const [videoResult, setVideoResult] =
     useState<VideoSoftSubExportResponse | null>(null);
@@ -109,9 +116,37 @@ export function ExportDialog({
   useEffect(() => {
     if (open) {
       setVideoResult(null);
+      setSiblingResult(null);
       runCheck();
     }
   }, [open, runCheck]);
+
+  const handleSaveSiblingSrt = async () => {
+    if (!report?.can_export || !isLinkedLibrary) return;
+    setSavingSibling(true);
+    setError(null);
+    setSiblingResult(null);
+    try {
+      if (onBeforeExport) {
+        await onBeforeExport();
+      }
+      const res = await subtitlesService.saveSiblingSrt(projectId, {
+        format,
+        track,
+        fallback_to_original: fallbackToOriginal,
+        strip_sdh: stripSdh,
+      });
+      setSiblingResult(res);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Impossible d'enregistrer le fichier sous-titres à côté de la vidéo."
+      );
+    } finally {
+      setSavingSibling(false);
+    }
+  };
 
   const handleDownloadSubtitle = async () => {
     if (!report?.can_export) return;
@@ -397,6 +432,23 @@ export function ExportDialog({
           </div>
         )}
 
+        {siblingResult && exportTab === "subtitle" && (
+          <div className="flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-200">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            <div className="min-w-0">
+              <p className="font-medium text-emerald-100">
+                Enregistré dans votre dossier Vidéos ({siblingResult.exported_cues} blocs)
+              </p>
+              <p className="mt-0.5 break-all font-mono text-[11px] text-emerald-200/85">
+                {siblingResult.host_display_path}
+              </p>
+              <p className="mt-1 text-[11px] text-emerald-200/75">
+                Ouvrez le film dans VLC, MPV, Plex ou votre TV : la piste française se charge automatiquement (0 Go dupliqué).
+              </p>
+            </div>
+          </div>
+        )}
+
         {videoResult && exportTab === "video" && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-200">
             <div className="flex items-center gap-2 min-w-0">
@@ -520,19 +572,38 @@ export function ExportDialog({
             Fermer
           </Button>
           {exportTab === "subtitle" ? (
-            <Button
-              type="button"
-              size="sm"
-              disabled={loading || downloading || !report?.can_export}
-              onClick={handleDownloadSubtitle}
-            >
-              {downloading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
+            <div className="flex flex-wrap items-center gap-2">
+              {isLinkedLibrary && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={loading || savingSibling || !report?.can_export}
+                  onClick={handleSaveSiblingSrt}
+                  title="Enregistrer directement le .srt à côté du fichier vidéo dans votre dossier Vidéos (idéal pour VLC / MPV / TV 4K HDR)"
+                >
+                  {savingSibling ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FolderCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  )}
+                  Enregistrer à côté de la vidéo
+                </Button>
               )}
-              Télécharger {format.toUpperCase()}
-            </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={loading || downloading || !report?.can_export}
+                onClick={handleDownloadSubtitle}
+              >
+                {downloading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                Télécharger {format.toUpperCase()}
+              </Button>
+            </div>
           ) : (
             <Button
               type="button"

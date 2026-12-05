@@ -327,3 +327,95 @@ def test_stream_episode_prewarms_next_episode_and_deduplicates(
     cached_dir.mkdir()
     (cached_dir / "playback.mp4").write_bytes(b"ready")
     assert schedule_playback_prewarm(ep2, cache_dir=cached_dir) is False
+
+
+def test_large_or_10bit_uses_live_transcode_and_purges_tmp_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.video import (
+        MediaStreamInfo,
+        build_live_stream_command,
+        prune_playback_cache,
+    )
+
+    uploads = tmp_path / "uploads"
+    proj_dir = uploads / "proj-odyssey"
+    proj_dir.mkdir(parents=True)
+    stale_tmp = proj_dir / "playback.10.tmp.mp4"
+    stale_tmp.write_bytes(b"stale-13gb-partial")
+
+    deleted = prune_playback_cache(uploads, purge_all_tmp=True)
+    assert deleted == 1
+    assert not stale_tmp.exists()
+
+    uhd_info = MediaStreamInfo(
+        video_codec="hevc",
+        video_pix_fmt="yuv420p10le",
+        audio_codec="dts",
+        duration_ms=7200_000,
+        file_size_bytes=30 * 1024 * 1024 * 1024,
+        is_10bit=True,
+        streaming_mode="live_transcode",
+    )
+    cmd = build_live_stream_command(Path("/media_library/odyssey.mkv"), uhd_info, start_seconds=125.5)
+    assert "-ss" in cmd
+    assert "125.500" in cmd
+    assert "libx264" in cmd
+    assert "aac" in cmd
+    assert "frag_keyframe+empty_moov+default_base_moof" in cmd
+
+
+def test_save_sibling_srt_beside_linked_library_video(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.config import get_settings
+
+    lib_root = tmp_path / "Videos"
+    lib_root.mkdir(parents=True)
+    movie = lib_root / "The Odyssey 2026 UHD.mkv"
+    orig_srt = lib_root / "The Odyssey 2026 UHD.srt"
+    movie.write_bytes(b"fake-4k-mkv-bytes")
+    orig_srt.write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\n(music) Hold the line!\n",
+        encoding="utf-8",
+    )
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "media_library_root", lib_root)
+    monkeypatch.setattr(settings, "media_library_host_path", r"C:\Users\Test\Videos")
+
+    imp = client.post(
+        "/api/v1/library/import-files",
+        json={"file_paths": ["The Odyssey 2026 UHD.mkv"]},
+    )
+    assert imp.status_code == 200, imp.text
+    pid = imp.json()["projects"][0]["id"]
+
+    # Translate cue 1
+    cues = client.get(f"/api/v1/projects/{pid}/subtitles").json()["items"]
+    client.patch(
+        f"/api/v1/projects/{pid}/subtitles/{cues[0]['id']}",
+        json={"translated_text": "(musique) Tenez la ligne !"},
+    )
+
+    # Save sibling .fr.nosdh.srt directly beside the MKV
+    save_resp = client.post(
+        f"/api/v1/projects/{pid}/export/save-sibling-srt",
+        json={
+            "format": "srt",
+            "track": "translated",
+            "fallback_to_original": True,
+            "strip_sdh": True,
+        },
+    )
+    assert save_resp.status_code == 200, save_resp.text
+    body = save_resp.json()
+    assert body["filename"] == "The Odyssey 2026 UHD.fr.nosdh.srt"
+    assert body["exported_cues"] == 1
+    written = lib_root / body["filename"]
+    assert written.exists()
+    content = written.read_text(encoding="utf-8")
+    assert "(musique)" not in content
+    assert "Tenez la ligne !" in content
+    # Original MKV completely untouched
+    assert movie.read_bytes() == b"fake-4k-mkv-bytes"

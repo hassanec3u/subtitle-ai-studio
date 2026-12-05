@@ -75,6 +75,7 @@ import { subtitlesService } from "@/services/subtitles.service";
 import { videoService } from "@/services/video.service";
 import type {
   AIProvider,
+  MediaStreamInfo,
   ProcessingJob,
   ProjectCostEstimate,
   ReviewStatus,
@@ -169,6 +170,8 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
   const [showCostDialog, setShowCostDialog] = useState(false);
   const [costEstimate, setCostEstimate] = useState<ProjectCostEstimate | null>(null);
   const [cinemaMode, setCinemaMode] = useState(false);
+  const [mediaInfo, setMediaInfo] = useState<MediaStreamInfo | null>(null);
+  const [liveStreamStartMs, setLiveStreamStartMs] = useState(0);
   const [resumeTimeMs, setResumeTimeMs] = useState<number | null>(null);
   const lastSavedPlaybackRef = useRef<number>(0);
   const [showEditProjectDialog, setShowEditProjectDialog] = useState(false);
@@ -228,10 +231,20 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
   const loadLatestProjectJobs = useCallback(async () => {
     try {
       const jobs = await jobsService.list({ project_id: projectId, limit: 20 });
-      const translationJob =
-        jobs.find((job) => job.job_type === "translation") ?? null;
-      setLatestJob(translationJob);
-      return translationJob;
+      const activeJob =
+        jobs.find(
+          (job) =>
+            (job.job_type === "srt_parse" || job.job_type === "translation") &&
+            (job.status === "queued" || job.status === "running")
+        ) ?? null;
+      const latestRelevant =
+        activeJob ??
+        jobs.find(
+          (job) => job.job_type === "translation" || job.job_type === "srt_parse"
+        ) ??
+        null;
+      setLatestJob(latestRelevant);
+      return latestRelevant;
     } catch {
       return null;
     }
@@ -243,8 +256,18 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
         .listSubtitleTracks(projectId)
         .then((tracks) => setEmbeddedTracks(tracks.filter((t) => t.is_text_based)))
         .catch(() => setEmbeddedTracks([]));
+      videoService
+        .getMediaInfo(projectId)
+        .then((info) => {
+          setMediaInfo(info);
+          if (info.duration_ms > 0) {
+            setMediaDurationMs(info.duration_ms);
+          }
+        })
+        .catch(() => setMediaInfo(null));
     } else {
       setEmbeddedTracks([]);
+      setMediaInfo(null);
     }
   }, [projectId, data?.project.source_type]);
 
@@ -375,8 +398,14 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
     project?.translation_bible,
   ]);
 
+  const isLiveStream = !localVideoUrl && mediaInfo?.streaming_mode === "live_transcode";
   const serverVideoSrc =
-    project?.source_type === "video" ? videoService.getMediaUrl(projectId) : null;
+    project?.source_type === "video"
+      ? videoService.getMediaUrl(
+          projectId,
+          isLiveStream ? liveStreamStartMs / 1000 : undefined
+        )
+      : null;
   const effectiveVideoSrc = localVideoUrl ?? serverVideoSrc;
 
   const totalDurationMs = useMemo(() => {
@@ -405,25 +434,30 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
   const isJobActive =
     latestJob?.status === "queued" || latestJob?.status === "running";
 
-  // Poll active Celery translation job every 2s
+  // Poll active Celery translation or extraction job every 2s
   useEffect(() => {
     if (!isJobActive) return;
 
     const interval = setInterval(async () => {
-      const translationJob = await loadLatestProjectJobs();
+      const currentJob = await loadLatestProjectJobs();
       await loadSubtitles();
 
-      if (translationJob?.status === "completed") {
+      if (currentJob?.status === "completed") {
         setTranslationFeedback({
           tone: "success",
-          text: "Traduction IA terminée avec succès. Vous pouvez relire et ajuster les lignes ci-dessous.",
+          text:
+            currentJob.job_type === "srt_parse"
+              ? "Extraction des sous-titres terminée ! Vous pouvez maintenant lancer la traduction IA."
+              : "Traduction IA terminée avec succès. Vous pouvez relire et ajuster les lignes ci-dessous.",
         });
-      } else if (translationJob?.status === "failed") {
+      } else if (currentJob?.status === "failed") {
         setTranslationFeedback({
           tone: "error",
           text:
-            translationJob.error_message ||
-            "La traduction a été interrompue. Les lots déjà traités ont été sauvegardés.",
+            currentJob.error_message ||
+            (currentJob.job_type === "srt_parse"
+              ? "L'extraction des sous-titres intégrés a échoué."
+              : "La traduction a été interrompue. Les lots déjà traités ont été sauvegardés."),
         });
       }
     }, 2000);
@@ -512,12 +546,16 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
     (ms: number) => {
       const clamped = Math.max(0, Math.min(totalDurationMs, ms));
       setCurrentTimeMs(clamped);
+      if (isLiveStream) {
+        setLiveStreamStartMs(clamped);
+        return;
+      }
       const video = videoRef.current;
       if (video && effectiveVideoSrc) {
         video.currentTime = clamped / 1000;
       }
     },
-    [totalDurationMs, effectiveVideoSrc]
+    [totalDurationMs, effectiveVideoSrc, isLiveStream]
   );
 
   const togglePlay = useCallback(() => {
@@ -677,10 +715,18 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
       const res = await videoService.extractTrack(projectId, subtitleIndex);
       setDraft(null);
       setSelectedId(null);
-      setTranslationFeedback({
-        tone: "success",
-        text: `Piste #${subtitleIndex + 1} (${res.selected_track?.language?.toUpperCase() ?? res.selected_track?.codec_name ?? "SRT"}) extraite : ${res.subtitle_count} sous-titres chargés.`,
-      });
+      if (res.subtitle_count === 0 && res.warnings.length > 0) {
+        setTranslationFeedback({
+          tone: "info",
+          text: res.warnings[0],
+        });
+        await loadLatestProjectJobs();
+      } else {
+        setTranslationFeedback({
+          tone: "success",
+          text: `Piste #${subtitleIndex + 1} (${res.selected_track?.language?.toUpperCase() ?? res.selected_track?.codec_name ?? "SRT"}) extraite : ${res.subtitle_count} sous-titres chargés.`,
+        });
+      }
       await loadSubtitles();
     } catch (err) {
       setTranslationFeedback({
@@ -1468,17 +1514,19 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
         </Card>
       )}
 
-      {/* Embedded Subtitle Track Selector (when video has multiple text tracks) */}
-      {project?.source_type === "video" && embeddedTracks.length > 1 && (
+      {/* Embedded Subtitle Track Selector (multiple tracks, or single track waiting to be extracted) */}
+      {project?.source_type === "video" &&
+        (embeddedTracks.length > 1 ||
+          (embeddedTracks.length === 1 && entries.length === 0)) && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs">
           <div className="flex items-center gap-2 text-muted-foreground">
             <Film className="h-3.5 w-3.5 text-primary" />
             <span>
               Cette vidéo contient{" "}
               <strong className="text-foreground">
-                {embeddedTracks.length} pistes de sous-titres texte
+                {embeddedTracks.length} piste(s) de sous-titres texte
               </strong>{" "}
-              intégrées :
+              intégrée(s) — cliquez pour extraire :
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1506,14 +1554,15 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
         </div>
       )}
 
-      {/* Active Translation Progress Bar */}
+      {/* Active Translation or Subtitle Extraction Progress Bar */}
       {isJobActive && latestJob && (
         <div className="rounded-lg border border-primary/40 bg-primary/[0.06] px-4 py-3">
           <div className="flex items-center justify-between text-xs">
             <span className="inline-flex items-center gap-2 font-medium text-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-              Traduction contextuelle par lots via{" "}
-              {PROVIDER_LABELS[selectedProvider] ?? selectedProvider}…
+              {latestJob.job_type === "srt_parse"
+                ? "Extraction rapide des sous-titres intégrés en arrière-plan (mkvextract / FFmpeg)…"
+                : `Traduction contextuelle par lots via ${PROVIDER_LABELS[selectedProvider] ?? selectedProvider}…`}
             </span>
             <span className="font-mono text-foreground">
               {latestJob.progress}%
@@ -1592,6 +1641,8 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
             entries={entries}
             activeCue={activeCue}
             cinemaMode={cinemaMode}
+            streamingMode={localVideoUrl ? undefined : mediaInfo?.streaming_mode}
+            liveStreamStartMs={liveStreamStartMs}
             resumeTimeMs={resumeTimeMs}
             prevEpisode={
               project?.prev_episode_id
@@ -2105,6 +2156,7 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
       <ExportDialog
         projectId={projectId}
         hasServerVideo={project?.source_type === "video"}
+        isLinkedLibrary={Boolean(project?.is_linked_library)}
         open={showExportDialog}
         onOpenChange={setShowExportDialog}
         onBeforeExport={async () => {

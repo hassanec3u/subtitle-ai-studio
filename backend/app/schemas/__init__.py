@@ -2,6 +2,8 @@ from app.schemas.dashboard import DashboardStats, DashboardSummary
 from app.schemas.export import (
     ExportCheckItemRead,
     ExportCheckResponse,
+    SaveSiblingSrtRequest,
+    SaveSiblingSrtResponse,
     VideoSoftSubExportRequest,
     VideoSoftSubExportResponse,
 )
@@ -60,6 +62,8 @@ __all__ = [
     "ProjectRead",
     "ProjectTranslateRequest",
     "ProjectUpdate",
+    "SaveSiblingSrtRequest",
+    "SaveSiblingSrtResponse",
     "SingleRetranslateRequest",
     "SrtImportResponse",
     "SubtitleEntryCreate",

@@ -243,4 +243,21 @@ export const subtitlesService = {
 
   getVideoExportDownloadUrl: (projectId: string, filename: string) =>
     `${API_BASE_URL}/projects/${projectId}/export/video/download/${encodeURIComponent(filename)}`,
+
+  saveSiblingSrt: (
+    projectId: string,
+    payload: {
+      format: ExportFormat;
+      track: ExportTrack;
+      fallback_to_original: boolean;
+      strip_sdh?: boolean;
+    }
+  ) =>
+    apiFetch<import("@/types").SaveSiblingSrtResponse>(
+      `/projects/${projectId}/export/save-sibling-srt`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
 };

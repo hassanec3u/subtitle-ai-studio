@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import mimetypes
+import subprocess
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -39,12 +41,15 @@ from app.services.video import (
     NoEmbeddedSubtitleError,
     SubtitleTrackInfo,
     VideoProcessingError,
+    build_live_stream_command,
     ensure_browser_playable_media,
     extract_embedded_subtitle_srt,
+    probe_media_info,
     probe_video_subtitles,
     schedule_playback_prewarm,
     select_best_subtitle_track,
 )
+from app.workers.tasks import dispatch_extraction_task
 
 router = APIRouter(tags=["Video Embedded Subtitles"])
 
@@ -329,12 +334,65 @@ def switch_extracted_subtitle_track(
     if video_path is None or not video_path.exists():
         raise HTTPException(status_code=404, detail="Fichier vidéo introuvable sur le serveur.")
 
+    settings = get_settings()
     try:
         tracks = probe_video_subtitles(video_path)
         selected = select_best_subtitle_track(
             tracks,
             explicit_subtitle_index=payload.subtitle_index,
         )
+    except (NoEmbeddedSubtitleError, VideoProcessingError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    file_size = video_path.stat().st_size
+    if file_size > settings.async_extract_threshold_mb * 1024 * 1024:
+        # Large file (>1.5 GB): extract asynchronously in Celery using mkvextract/FFmpeg
+        job = ProcessingJob(
+            project_id=project.id,
+            job_type=JobType.SRT_PARSE,
+            status=JobStatus.QUEUED,
+            progress=5,
+        )
+        db.add(job)
+        project.status = ProjectStatus.PROCESSING
+        project.updated_at = utcnow()
+        db.commit()
+        db.refresh(project)
+        try:
+            dispatch_extraction_task(
+                project_id=project.id,
+                job_id=job.id,
+                subtitle_index=selected.subtitle_index,
+            )
+        except Exception as exc:
+            job.status = JobStatus.FAILED
+            job.error_message = "La file Celery/Redis est indisponible pour l'extraction."
+            project.status = ProjectStatus.PENDING
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="La file Celery/Redis est indisponible pour l'extraction.",
+            ) from exc
+
+        return VideoImportResponse(
+            project=to_project_read(db, project),
+            subtitle_count=0,
+            subtitle_source="embedded",
+            detected_language=selected.language or project.source_language,
+            overlap_count=0,
+            total_duration_ms=0,
+            file_size_bytes=file_size,
+            selected_track=_to_track_read(selected),
+            available_tracks=[_to_track_read(t) for t in tracks],
+            warnings=[
+                "Extraction rapide des sous-titres lancée en arrière-plan (fichier volumineux) — les répliques apparaîtront automatiquement dès que c'est terminé."
+            ],
+        )
+
+    try:
         srt_bytes = extract_embedded_subtitle_srt(
             video_path,
             subtitle_index=selected.subtitle_index,
@@ -407,13 +465,12 @@ def _prewarm_next_series_episode(db: Session, current_project: Project) -> None:
             break
 
 
-@router.get("/projects/{project_id}/media")
-def stream_project_media(
+@router.get("/projects/{project_id}/media/info")
+def get_project_media_info(
     project_id: uuid.UUID,
-    request: Request,
     db: Session = Depends(get_db),
-) -> FileResponse:
-    """Serve the uploaded video file with native Range header support for playback."""
+) -> dict[str, object]:
+    """Return video/audio codec metadata, duration_ms, and streaming strategy (direct / cached / live_transcode)."""
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
@@ -423,6 +480,79 @@ def stream_project_media(
     video_path = resolve_project_video_path(project)
     if video_path is None or not video_path.exists():
         raise HTTPException(status_code=404, detail="Fichier vidéo introuvable sur le serveur.")
+
+    info = probe_media_info(video_path)
+    return {
+        "video_codec": info.video_codec,
+        "video_pix_fmt": info.video_pix_fmt,
+        "audio_codec": info.audio_codec,
+        "duration_ms": info.duration_ms,
+        "file_size_bytes": info.file_size_bytes,
+        "is_10bit": info.is_10bit,
+        "streaming_mode": info.streaming_mode,
+    }
+
+
+def _iter_ffmpeg_live_stream(cmd: list[str]) -> Iterator[bytes]:
+    """Stream fragmented MP4 bytes directly from FFmpeg stdout and always terminate FFmpeg on disconnect."""
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        bufsize=256 * 1024,
+    )
+    try:
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(64 * 1024)
+            if not chunk:
+                break
+            yield chunk
+    finally:
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+@router.get("/projects/{project_id}/media")
+def stream_project_media(
+    project_id: uuid.UUID,
+    request: Request,
+    start: float = Query(default=0.0, ge=0.0),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Serve project video via direct file, fast AAC cache (<=5GB), or zero-disk live fMP4 stream (>5GB / 10-bit HDR)."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Projet introuvable.")
+    if project.source_type != ProjectSourceType.VIDEO:
+        raise HTTPException(status_code=400, detail="Ce projet n'a pas de fichier vidéo associé.")
+
+    video_path = resolve_project_video_path(project)
+    if video_path is None or not video_path.exists():
+        raise HTTPException(status_code=404, detail="Fichier vidéo introuvable sur le serveur.")
+
+    info = probe_media_info(video_path)
+
+    # Large files (>5 GB, e.g. 30 GB 4K UHD Blu-ray) or 10-bit HEVC: stream fragmented MP4 on-the-fly (0 bytes on disk)
+    if info.streaming_mode == "live_transcode":
+        cmd = build_live_stream_command(video_path, info, start_seconds=start)
+        return StreamingResponse(
+            _iter_ffmpeg_live_stream(cmd),
+            media_type="video/mp4",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Streaming-Mode": "live_transcode",
+            },
+        )
 
     playable_path = ensure_browser_playable_media(
         video_path,

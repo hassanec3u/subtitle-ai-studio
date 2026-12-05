@@ -6,9 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install FFmpeg and PostgreSQL client tools for video/audio processing and health checks
+# Install FFmpeg, mkvtoolnix (fast MKV subtitle extraction) and PostgreSQL client tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    mkvtoolnix \
     libpq5 \
     curl \
     && rm -rf /var/lib/apt/lists/*

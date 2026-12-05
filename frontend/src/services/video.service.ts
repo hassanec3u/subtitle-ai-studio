@@ -1,5 +1,6 @@
 import { API_BASE_URL, ApiError, apiFetch } from "@/lib/api-client";
 import type {
+  MediaStreamInfo,
   SubtitleTrack,
   TranslationRegister,
   TranslationStyle,
@@ -7,8 +8,16 @@ import type {
 } from "@/types";
 
 export const videoService = {
-  getMediaUrl: (projectId: string) =>
-    `${API_BASE_URL}/projects/${projectId}/media`,
+  getMediaUrl: (projectId: string, startSeconds?: number) => {
+    const base = `${API_BASE_URL}/projects/${projectId}/media`;
+    if (startSeconds && startSeconds > 0.1) {
+      return `${base}?start=${startSeconds.toFixed(2)}`;
+    }
+    return base;
+  },
+
+  getMediaInfo: (projectId: string) =>
+    apiFetch<MediaStreamInfo>(`/projects/${projectId}/media/info`),
 
   listSubtitleTracks: (projectId: string) =>
     apiFetch<SubtitleTrack[]>(`/projects/${projectId}/subtitle-tracks`),

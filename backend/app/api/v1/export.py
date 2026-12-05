@@ -22,6 +22,8 @@ from app.models import (
 from app.schemas import (
     ExportCheckItemRead,
     ExportCheckResponse,
+    SaveSiblingSrtRequest,
+    SaveSiblingSrtResponse,
     VideoSoftSubExportRequest,
     VideoSoftSubExportResponse,
 )
@@ -321,4 +323,76 @@ def download_exported_video(
         path=target,
         media_type=media_type,
         filename=safe_name,
+    )
+
+
+@router.post("/save-sibling-srt", response_model=SaveSiblingSrtResponse)
+def save_sibling_subtitle_next_to_library_video(
+    project_id: uuid.UUID,
+    payload: SaveSiblingSrtRequest,
+    db: Session = Depends(get_db),
+) -> SaveSiblingSrtResponse:
+    """Write `<video_stem>.fr.srt` right next to a linked local Videos library file for native VLC/MPV/TV playback."""
+    project, entries = _load_project_and_entries(db, project_id)
+    if not project.external_media_path:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cette option est réservée aux vidéos liées depuis la Bibliothèque Vidéos.",
+        )
+
+    settings = get_settings()
+    root = settings.media_library_root.resolve()
+    video_path = resolve_project_video_path(project)
+    if video_path is None or not video_path.exists() or root not in video_path.parents:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Fichier vidéo local introuvable dans la Bibliothèque Vidéos.",
+        )
+
+    report = validate_and_render_export(
+        entries,
+        export_format=payload.format,
+        track=payload.track,
+        fallback_to_original=payload.fallback_to_original,
+        strip_sdh=payload.strip_sdh,
+    )
+    if not report.can_export:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=" ".join(report.errors) or "Export impossible : vérifiez les sous-titres.",
+        )
+
+    lang_tag = (
+        project.target_language.lower()
+        if payload.track == "translated"
+        else project.source_language.lower()
+        if payload.track == "original"
+        else f"{project.source_language.lower()}-{project.target_language.lower()}"
+    )
+    sdh_suffix = ".nosdh" if payload.strip_sdh else ""
+    out_name = f"{video_path.stem}.{lang_tag}{sdh_suffix}.{payload.format}"
+    target_path = (video_path.parent / out_name).resolve()
+    if root not in target_path.parents:
+        raise HTTPException(status_code=400, detail="Chemin de destination non autorisé.")
+
+    target_path.write_bytes(report.content.encode("utf-8"))
+    rel_posix = target_path.relative_to(root).as_posix()
+    host_root = (settings.media_library_host_path or str(root)).rstrip("/\\")
+    host_display = f"{host_root}/{rel_posix}"
+
+    db.add(
+        ProcessingJob(
+            project_id=project.id,
+            job_type=JobType.EXPORT,
+            status=JobStatus.COMPLETED,
+            progress=100,
+        )
+    )
+    db.commit()
+
+    return SaveSiblingSrtResponse(
+        filename=target_path.name,
+        relative_path=rel_posix,
+        host_display_path=host_display,
+        exported_cues=report.exported_cues,
     )

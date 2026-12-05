@@ -276,12 +276,31 @@ export type ExportFormat = "srt" | "vtt";
 export type ExportTrack = "translated" | "original" | "bilingual";
 export type VideoExportContainer = "mkv" | "mp4";
 
+export type StreamingMode = "direct" | "cached" | "live_transcode";
+
+export interface MediaStreamInfo {
+  video_codec: string | null;
+  video_pix_fmt: string | null;
+  audio_codec: string | null;
+  duration_ms: number;
+  file_size_bytes: number;
+  is_10bit: boolean;
+  streaming_mode: StreamingMode;
+}
+
 export interface VideoSoftSubExportResponse {
   filename: string;
   container: VideoExportContainer;
   file_size_bytes: number;
   subtitle_tracks_added: number;
   download_url: string;
+}
+
+export interface SaveSiblingSrtResponse {
+  filename: string;
+  relative_path: string;
+  host_display_path: string;
+  exported_cues: number;
 }
 
 export interface ExportCheckItem {

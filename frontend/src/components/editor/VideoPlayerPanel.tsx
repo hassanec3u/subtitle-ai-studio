@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn, formatTimecodeMs } from "@/lib/utils";
-import type { SubtitleEntry } from "@/types";
+import type { StreamingMode, SubtitleEntry } from "@/types";
 
 export type SubtitleOverlayMode = "fr" | "bilingual" | "original" | "off";
 export type SubtitleFontSize = "sm" | "md" | "lg" | "xl";
@@ -142,6 +142,8 @@ interface VideoPlayerPanelProps {
   entries?: SubtitleEntry[];
   activeCue: SubtitleEntry | null;
   cinemaMode?: boolean;
+  streamingMode?: StreamingMode;
+  liveStreamStartMs?: number;
   resumeTimeMs?: number | null;
   prevEpisode?: EpisodeNavTarget | null;
   nextEpisode?: EpisodeNavTarget | null;
@@ -169,6 +171,8 @@ export function VideoPlayerPanel({
   entries = [],
   activeCue,
   cinemaMode = false,
+  streamingMode,
+  liveStreamStartMs = 0,
   resumeTimeMs = null,
   prevEpisode = null,
   nextEpisode = null,
@@ -1057,6 +1061,14 @@ export function VideoPlayerPanel({
               Aperçu local
             </span>
           )}
+          {!hasLocalPreview && streamingMode === "live_transcode" && (
+            <span
+              className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300"
+              title="Streaming FFmpeg à la volée (0 Go écrit sur disque, idéal pour les Blu-ray 4K / gros MKV)"
+            >
+              Stream live · 0 Go
+            </span>
+          )}
           {liveOffsetMs !== 0 && (
             <button
               type="button"
@@ -1177,15 +1189,29 @@ export function VideoPlayerPanel({
             preload="metadata"
             onClick={handleStageClick}
             onDoubleClick={handleStageDoubleClick}
-            onTimeUpdate={(e) =>
-              onTimeUpdate(Math.round(e.currentTarget.currentTime * 1000))
-            }
+            onTimeUpdate={(e) => {
+              const rawMs = Math.round(e.currentTarget.currentTime * 1000);
+              onTimeUpdate(
+                streamingMode === "live_transcode"
+                  ? liveStreamStartMs + rawMs
+                  : rawMs
+              );
+            }}
             onLoadedMetadata={(e) => {
               const dur = e.currentTarget.duration;
-              if (Number.isFinite(dur) && dur > 0) {
+              if (
+                streamingMode !== "live_transcode" &&
+                Number.isFinite(dur) &&
+                dur > 0
+              ) {
                 onDurationChange(Math.round(dur * 1000));
               }
               e.currentTarget.playbackRate = playbackRate;
+            }}
+            onCanPlay={(e) => {
+              if (streamingMode === "live_transcode" && liveStreamStartMs > 0) {
+                e.currentTarget.play().catch(() => {});
+              }
             }}
             onPlay={() => {
               setAutoNextCountdown(null);

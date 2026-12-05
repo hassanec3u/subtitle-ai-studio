@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     max_video_duration_seconds: int = 14400
     playback_cache_max_files: int = 5
     playback_cache_ttl_hours: int = 48
+    playback_cache_max_source_mb: int = 5120
+    async_extract_threshold_mb: int = 1536
 
     # Whisper-compatible transcription settings
     whisper_api_base_url: str = "https://api.openai.com/v1"

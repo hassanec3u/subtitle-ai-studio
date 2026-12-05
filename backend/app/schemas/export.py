@@ -47,3 +47,17 @@ class VideoSoftSubExportResponse(BaseModel):
     file_size_bytes: int
     subtitle_tracks_added: int
     download_url: str
+
+
+class SaveSiblingSrtRequest(BaseModel):
+    format: Literal["srt", "vtt"] = "srt"
+    track: Literal["translated", "original", "bilingual"] = "translated"
+    fallback_to_original: bool = True
+    strip_sdh: bool = False
+
+
+class SaveSiblingSrtResponse(BaseModel):
+    filename: str
+    relative_path: str
+    host_display_path: str
+    exported_cues: int

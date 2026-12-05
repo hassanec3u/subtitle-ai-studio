@@ -9,8 +9,10 @@ Application web full-stack d'extraction et de traduction contextuelle de sous-ti
 - **Dashboard & CRUD complet** : suivi temps réel PostgreSQL, création/édition/suppression de projets, filtres par statut, recherche, historique des tâches et accès direct **Regarder** en mode Cinéma.
 - **Importation SRT & Vidéo avec extraction locale (0 €)** :
   - Import SRT strict (UTF-8 / BOM / Latin-1), détection de langue, détection des chevauchements et timings.
-  - Import vidéo streaming (`MP4`, `MKV`, `MOV`, `WebM`, jusqu'à 2 Go) avec inspection `ffprobe`, extraction locale instantanée des pistes de sous-titres texte intégrées (`SRT`, `ASS`, `VTT`, `mov_text`) via **FFmpeg**, changement de piste, et **import manuel `.srt`** possible à tout moment si la vidéo n'en contient pas.
-  - Remuxage audio automatique `AC3` / `EAC3` / `DTS` → `AAC stéréo` pour garantir le son dans tous les navigateurs sans ré-encodage vidéo.
+  - Extraction locale ultra-rapide des pistes de sous-titres texte intégrées (`SRT`, `ASS`, `VTT`, `mov_text`) via **`mkvextract` (mkvtoolnix)** + **FFmpeg**, basculant automatiquement en tâche asynchrone Celery pour les gros Blu-ray MKV (> 1,5 Go) sans aucun timeout.
+  - **Lecture adaptative & cache intelligent** :
+    - Fichiers ≤ 5 Go : remuxage audio rapide `AC3 / EAC3 / DTS → AAC` en cache borné (max 5 vidéos, purge auto > 48 h) avec **pré-chauffage automatique de l'épisode suivant (`N+1`)** et de fin de traduction.
+    - Gros films 4K UHD HDR / MKV (> 5 Go ou HEVC 10-bit) : **streaming live FFmpeg fragmenté (fMP4)** à la volée (**0 Go sur disque**, seek instantané).
 - **Moteur IA OpenAI GPT-6 & découverte live des modèles** :
   - Gamme **OpenAI GPT-6** dédiée (`gpt-6-luna`, `gpt-6.2-luna`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.2-astra`) avec compatibilité native (`reasoning_effort: "low"`).
   - Chiffrement serveur de la clé API (**Fernet**), test de connexion réseau, **synchronisation live** des modèles GPT-6 disponibles sur le compte et saisie d'un **ID de modèle libre**.
@@ -34,7 +36,7 @@ Application web full-stack d'extraction et de traduction contextuelle de sous-ti
   - Personnalisation des sous-titres (4 tailles, 3 styles dont contour cinéma, hauteur, synchro à la volée `±ms`) + raccourcis clavier (`Espace/K`, `F`, `T`, `J/L`, `←/→`, `C`, `S`, `M`, `G/H`, `[/]`, `Shift+N`).
   - Tableau bilingue éditable, **sauvegarde automatique**, rechercher & remplacer atomique, décalage de timings (`±ms`) et **timeline interactive**.
 - **Exportation Sous-titres & Vidéo Soft-sub instantané** :
-  - **SRT & WebVTT** : 6 contrôles pré-export (structure, séquence `1..N`, timestamps, chevauchements, lignes vides, UTF-8), option **Masquer les mentions malentendants (SDH)**, aperçu et téléchargement (FR, bilingue ou VO).
+  - **SRT & WebVTT** : 6 contrôles pré-export (structure, séquence `1..N`, timestamps, chevauchements, lignes vides, UTF-8), option **Masquer les mentions malentendants (SDH)**, aperçu, téléchargement **ou sauvegarde en 1 clic (`.fr.srt`) directement à côté du film dans `Videos`** (idéal pour lire un Blu-ray 4K HDR nativement dans VLC / MPV / TV).
   - **Vidéo Soft-sub sans perte (`.mkv` / `.mp4`)** : remuxage FFmpeg instantané (`-c:v copy -c:a copy`, zéro perte de qualité), piste française taguée `fre` par défaut + option d'ajout de la piste VO en 2e piste activable, nettoyage SDH optionnel, et téléchargement en streaming pour les fichiers volumineux (2 Go+).
 
 ---
@@ -44,7 +46,7 @@ Application web full-stack d'extraction et de traduction contextuelle de sous-ti
 - **Frontend** : Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, shadcn/ui (Radix UI), Lucide Icons
 - **Backend** : Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic, httpx
 - **Base de données & Queue** : PostgreSQL 16, Redis 7, Celery 5
-- **Traitement média** : FFmpeg 7 / FFprobe
+- **Traitement média** : FFmpeg 7 / FFprobe + mkvtoolnix (`mkvextract` / `mkvmerge`)
 - **Sécurité** : Chiffrement Fernet (`cryptography`), assainissement des fichiers, isolation anti-injection des prompts
 
 ---
@@ -83,7 +85,7 @@ Rendez-vous dans **http://localhost:3000/providers** pour enregistrer votre clé
 ## Lancer les tests automatisés
 
 ```bash
-# Suite backend (36 tests : API, SRT, traduction 2 passes GPT-6, coûts, FFmpeg soft-sub, Séries, Bibliothèque zéro-copie, SDH)
+# Suite backend (40 tests : API, SRT, traduction 2 passes GPT-6, coûts, FFmpeg/mkvextract, streaming live 4K, cache 5/48h, Séries, Bibliothèque zéro-copie, SDH)
 docker compose exec backend pytest -v
 
 # Vérification TypeScript frontend

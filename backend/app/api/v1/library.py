@@ -12,6 +12,9 @@ from app.api.v1.projects import to_project_read
 from app.api.v1.series import ALLOWED_VIDEO_EXTENSIONS, build_series_detail, parse_episode_number
 from app.core.config import get_settings
 from app.models import (
+    JobStatus,
+    JobType,
+    ProcessingJob,
     Project,
     ProjectSourceType,
     ProjectStatus,
@@ -37,6 +40,7 @@ from app.services.video import (
     probe_video_subtitles,
     select_best_subtitle_track,
 )
+from app.workers.tasks import dispatch_extraction_task
 
 router = APIRouter(prefix="/library", tags=["Local Library"])
 
@@ -79,12 +83,15 @@ def _link_library_video_as_project(
     translation_style,
     translation_register,
     warnings: list[str],
+    pending_async_extractions: list[tuple[uuid.UUID, uuid.UUID, int]],
 ) -> Project:
     """Create a zero-copy Project linked directly to a video inside /media_library."""
+    settings = get_settings()
     rel_posix = video_file.relative_to(root).as_posix()
     parsed = None
     sibling_srt = _find_sibling_srt(video_file)
     resolved_src_lang = source_language
+    async_subtitle_index: int | None = None
 
     if sibling_srt is not None:
         try:
@@ -95,12 +102,21 @@ def _link_library_video_as_project(
         try:
             tracks = probe_video_subtitles(video_file)
             selected = select_best_subtitle_track(tracks, preferred_language=source_language)
-            srt_bytes = extract_embedded_subtitle_srt(
-                video_file, subtitle_index=selected.subtitle_index
-            )
-            parsed = parse_srt_bytes(srt_bytes)
             if selected.language:
                 resolved_src_lang = selected.language
+            file_size = video_file.stat().st_size
+            async_threshold = settings.async_extract_threshold_mb * 1024 * 1024
+            if file_size > async_threshold:
+                # Large MKV/video (e.g. 30 GB UHD): queue non-blocking Celery extraction via mkvextract/FFmpeg
+                async_subtitle_index = selected.subtitle_index
+                warnings.append(
+                    f"{video_file.name} : extraction rapide des sous-titres lancée en arrière-plan (fichier volumineux)."
+                )
+            else:
+                srt_bytes = extract_embedded_subtitle_srt(
+                    video_file, subtitle_index=selected.subtitle_index
+                )
+                parsed = parse_srt_bytes(srt_bytes)
         except (NoEmbeddedSubtitleError, VideoProcessingError, SrtParseError):
             warnings.append(f"{video_file.name} : aucun SRT trouvé (import manuel possible).")
 
@@ -116,10 +132,21 @@ def _link_library_video_as_project(
         ai_provider="openai",
         translation_style=translation_style,
         translation_register=translation_register,
-        status=ProjectStatus.PENDING,
+        status=ProjectStatus.PROCESSING if async_subtitle_index is not None else ProjectStatus.PENDING,
     )
     db.add(project)
     db.flush()
+
+    if async_subtitle_index is not None:
+        job = ProcessingJob(
+            project_id=project.id,
+            job_type=JobType.SRT_PARSE,
+            status=JobStatus.QUEUED,
+            progress=5,
+        )
+        db.add(job)
+        db.flush()
+        pending_async_extractions.append((project.id, job.id, async_subtitle_index))
 
     if parsed is not None:
         db.add_all(
@@ -316,6 +343,7 @@ def import_library_folder_as_series(
     imported = 0
     skipped = 0
     warnings: list[str] = []
+    pending_extractions: list[tuple[uuid.UUID, uuid.UUID, int]] = []
 
     for vf in video_files:
         rel_posix = vf.relative_to(root).as_posix()
@@ -336,11 +364,17 @@ def import_library_folder_as_series(
             translation_style=series.translation_style,
             translation_register=series.translation_register,
             warnings=warnings,
+            pending_async_extractions=pending_extractions,
         )
         imported += 1
 
     series.updated_at = utcnow()
     db.commit()
+    for proj_id, job_id, sub_idx in pending_extractions:
+        try:
+            dispatch_extraction_task(project_id=proj_id, job_id=job_id, subtitle_index=sub_idx)
+        except Exception:
+            warnings.append("Impossible de lancer la file d'extraction arrière-plan (Redis/Celery).")
     db.refresh(series)
     return LibraryImportFolderResponse(
         series=build_series_detail(db, series),
@@ -374,6 +408,7 @@ def import_library_files(
 
     created_projects: list[Project] = []
     warnings: list[str] = []
+    pending_extractions: list[tuple[uuid.UUID, uuid.UUID, int]] = []
     next_ep_fallback = 1
     if series is not None:
         next_ep_fallback = (
@@ -400,12 +435,18 @@ def import_library_files(
             translation_style=series.translation_style if series else payload.translation_style,
             translation_register=series.translation_register if series else payload.translation_register,
             warnings=warnings,
+            pending_async_extractions=pending_extractions,
         )
         created_projects.append(proj)
 
     if series is not None:
         series.updated_at = utcnow()
     db.commit()
+    for proj_id, job_id, sub_idx in pending_extractions:
+        try:
+            dispatch_extraction_task(project_id=proj_id, job_id=job_id, subtitle_index=sub_idx)
+        except Exception:
+            warnings.append("Impossible de lancer la file d'extraction arrière-plan (Redis/Celery).")
 
     return LibraryImportFilesResponse(
         series=build_series_detail(db, series) if series is not None else None,
