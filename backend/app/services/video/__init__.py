@@ -9,6 +9,7 @@ from app.services.video.ffmpeg_service import (
     mux_soft_subtitles,
     probe_media_codecs,
     probe_video_subtitles,
+    prune_playback_cache,
     select_best_subtitle_track,
 )
 
@@ -23,5 +24,6 @@ __all__ = [
     "mux_soft_subtitles",
     "probe_media_codecs",
     "probe_video_subtitles",
+    "prune_playback_cache",
     "select_best_subtitle_track",
 ]

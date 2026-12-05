@@ -221,3 +221,50 @@ def test_ac3_audio_remuxes_to_browser_aac(tmp_path: Path) -> None:
     playable = ensure_browser_playable_media(ac3_mp4)
     assert playable.name == "playback.mp4"
     assert probe_media_codecs(playable) == ("h264", "aac")
+
+
+def test_playback_cache_prunes_over_5_files_and_over_48h_ttl(tmp_path: Path) -> None:
+    import os
+    import time
+
+    from app.services.video import prune_playback_cache
+
+    uploads = tmp_path / "uploads"
+    now = time.time()
+
+    # Create 7 cached playback.mp4 files:
+    # - ep0 & ep1 are > 48h old (50h and 60h)
+    # - ep2..ep6 are recent (1h..5h old) + ep7 is newest (10 min old) -> 6 recent total
+    created: dict[str, Path] = {}
+    ages_hours = {
+        "ep0": 60,
+        "ep1": 50,
+        "ep2": 10,
+        "ep3": 8,
+        "ep4": 6,
+        "ep5": 4,
+        "ep6": 2,
+        "ep7": 0.1,
+    }
+    for name, age_h in ages_hours.items():
+        d = uploads / name
+        d.mkdir(parents=True)
+        cache = d / "playback.mp4"
+        cache.write_bytes(b"cached-mp4")
+        # Also create an original source file that must NEVER be deleted
+        (d / "source.srt").write_text("keep-me", encoding="utf-8")
+        ts = now - age_h * 3600
+        os.utime(cache, (ts, ts))
+        created[name] = cache
+
+    deleted = prune_playback_cache(uploads, max_files=5, ttl_hours=48)
+    # ep0, ep1 deleted by 48h TTL; ep2 deleted by max_files=5 cap -> 3 deleted total
+    assert deleted == 3
+    assert not created["ep0"].exists()
+    assert not created["ep1"].exists()
+    assert not created["ep2"].exists()
+    for kept in ("ep3", "ep4", "ep5", "ep6", "ep7"):
+        assert created[kept].exists()
+    # Original non-cache files untouched everywhere
+    for name in ages_hours:
+        assert (uploads / name / "source.srt").exists()

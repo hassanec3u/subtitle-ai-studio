@@ -5,8 +5,11 @@ import json
 import os
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from app.core.config import get_settings
 
 
 class VideoProcessingError(RuntimeError):
@@ -213,6 +216,85 @@ def extract_embedded_subtitle_srt(
 BROWSER_AUDIO_CODECS = {"aac", "mp3", "opus", "vorbis", "flac"}
 _REMUX_LOCKS: dict[str, threading.Lock] = {}
 _REMUX_LOCKS_GUARD = threading.Lock()
+_LAST_PRUNE_TS: float = 0.0
+_PRUNE_LOCK = threading.Lock()
+
+
+def prune_playback_cache(
+    uploads_root: Path | None = None,
+    *,
+    keep_path: Path | None = None,
+    max_files: int | None = None,
+    ttl_hours: int | None = None,
+) -> int:
+    """Keep at most `max_files` (default 5) playback.mp4 caches and purge any older than `ttl_hours` (default 48h).
+
+    Never touches original user videos or subtitle files — only generated `playback.mp4` caches.
+    Returns the number of deleted `playback.mp4` cache files.
+    """
+    settings = get_settings()
+    root = uploads_root if uploads_root is not None else (settings.storage_root / "uploads")
+    limit = max_files if max_files is not None else settings.playback_cache_max_files
+    ttl_sec = (ttl_hours if ttl_hours is not None else settings.playback_cache_ttl_hours) * 3600
+
+    if not root.exists():
+        return 0
+
+    keep_resolved = keep_path.resolve() if keep_path is not None else None
+    now = time.time()
+    deleted = 0
+
+    with _PRUNE_LOCK:
+        candidates: list[tuple[float, Path]] = []
+        for cache_file in root.glob("*/playback.mp4"):
+            try:
+                resolved = cache_file.resolve()
+                st = cache_file.stat()
+            except OSError:
+                continue
+
+            if keep_resolved is not None and resolved == keep_resolved:
+                candidates.append((now, cache_file))
+                continue
+
+            # Rule 1: purge caches older than TTL (48h)
+            if ttl_sec > 0 and (now - st.st_mtime) > ttl_sec:
+                try:
+                    cache_file.unlink(missing_ok=True)
+                    deleted += 1
+                except OSError:
+                    pass
+                continue
+
+            candidates.append((st.st_mtime, cache_file))
+
+        # Rule 2: keep only the `limit` (5) most recently used/created playback caches
+        if limit >= 0 and len(candidates) > limit:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            for _mtime, stale_file in candidates[limit:]:
+                try:
+                    if keep_resolved is not None and stale_file.resolve() == keep_resolved:
+                        continue
+                    stale_file.unlink(missing_ok=True)
+                    deleted += 1
+                except OSError:
+                    pass
+
+    return deleted
+
+
+def _maybe_prune_on_hit(playback_path: Path) -> None:
+    global _LAST_PRUNE_TS
+    now = time.time()
+    try:
+        st = playback_path.stat()
+        if (now - st.st_mtime) > 60:
+            os.utime(playback_path, (now, now))
+    except OSError:
+        pass
+    if (now - _LAST_PRUNE_TS) > 60:
+        _LAST_PRUNE_TS = now
+        prune_playback_cache(keep_path=playback_path)
 
 
 def _get_remux_lock(key: str) -> threading.Lock:
@@ -285,6 +367,7 @@ def ensure_browser_playable_media(
     target_dir.mkdir(parents=True, exist_ok=True)
     playback_path = target_dir / "playback.mp4"
     if playback_path.exists() and playback_path.stat().st_size > 0:
+        _maybe_prune_on_hit(playback_path)
         return playback_path
 
     v_codec, a_codec = probe_media_codecs(video_path)
@@ -338,6 +421,7 @@ def ensure_browser_playable_media(
                 )
                 if proc.returncode == 0 and tmp_output.exists() and tmp_output.stat().st_size > 0:
                     tmp_output.replace(playback_path)
+                    prune_playback_cache(keep_path=playback_path)
                     return playback_path
             except (FileNotFoundError, subprocess.TimeoutExpired):
                 pass

@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     max_srt_size_mb: int = 10
     max_video_size_mb: int = 2048
     max_video_duration_seconds: int = 14400
+    playback_cache_max_files: int = 5
+    playback_cache_ttl_hours: int = 48
 
     # Whisper-compatible transcription settings
     whisper_api_base_url: str = "https://api.openai.com/v1"

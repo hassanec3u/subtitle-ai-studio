@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +11,7 @@ from app.api.v1.router import api_router
 from app.api.v1.settings import get_or_create_settings
 from app.core.config import get_settings
 from app.core.database import Base, SessionLocal, engine
+from app.services.video import prune_playback_cache
 import app.models  # noqa: F401 - register models
 
 
@@ -17,6 +19,7 @@ def bootstrap_storage() -> None:
     settings = get_settings()
     for subdir in ("uploads", "audio", "exports"):
         (settings.storage_root / subdir).mkdir(parents=True, exist_ok=True)
+    prune_playback_cache()
 
 
 def bootstrap_database() -> None:
@@ -30,11 +33,26 @@ def bootstrap_database() -> None:
         db.close()
 
 
+async def _periodic_playback_cache_cleanup() -> None:
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            prune_playback_cache()
+        except Exception:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     bootstrap_storage()
     bootstrap_database()
-    yield
+    cleanup_task = asyncio.create_task(_periodic_playback_cache_cleanup())
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await cleanup_task
 
 
 def create_app() -> FastAPI:
