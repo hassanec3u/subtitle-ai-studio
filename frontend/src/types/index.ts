@@ -25,6 +25,14 @@ export interface HealthResponse {
 
 export interface Project {
   id: string;
+  series_id?: string | null;
+  series_name?: string | null;
+  episode_number?: number | null;
+  is_linked_library?: boolean;
+  prev_episode_id?: string | null;
+  prev_episode_name?: string | null;
+  next_episode_id?: string | null;
+  next_episode_name?: string | null;
   name: string;
   source_file: string;
   source_type: ProjectSourceType;
@@ -343,4 +351,61 @@ export interface ProjectCostEstimate {
   pass2_output_tokens: number;
   selected: ModelCostEstimate;
   comparisons: ModelCostEstimate[];
+}
+
+export interface Series {
+  id: string;
+  name: string;
+  description: string;
+  source_language: string;
+  target_language: string;
+  translation_style: TranslationStyle;
+  translation_register: TranslationRegister;
+  translation_bible: string;
+  library_folder: string | null;
+  episode_count: number;
+  completed_episodes: number;
+  total_cues: number;
+  translated_cues: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SeriesDetail extends Series {
+  episodes: Project[];
+}
+
+export interface SeriesTranslateResponse {
+  series_id: string;
+  queued_count: number;
+  skipped_count: number;
+  job_ids: string[];
+  messages: string[];
+}
+
+export interface SeriesBatchUploadResponse {
+  series: SeriesDetail;
+  imported_count: number;
+  warnings: string[];
+}
+
+export interface LibraryEntry {
+  name: string;
+  relative_path: string;
+  is_dir: boolean;
+  size_bytes: number;
+  video_count: number;
+  srt_count: number;
+  has_sibling_srt: boolean;
+  sibling_srt_name: string | null;
+  already_imported_project_id: string | null;
+  already_imported_series_id: string | null;
+}
+
+export interface LibraryBrowseResponse {
+  available: boolean;
+  host_display_path: string;
+  current_path: string;
+  parent_path: string | null;
+  entries: LibraryEntry[];
 }

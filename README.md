@@ -19,13 +19,23 @@ Application web full-stack d'extraction et de traduction contextuelle de sous-ti
   - **Passe 2 par lots contextuels** : fenêtre de contexte 8 répliques avant + 5 après, récupération partielle automatique et découpage des lots en cas de réponse incomplète, gestion `Retry-After` / détection immédiate de quota épuisé sur `HTTP 429`, préservation des `<i>...</i>` et `♪♪`, reprise sans perte et contrôle qualité automatique (`À vérifier`).
 - **Analytique & Estimation de coût GPT-6** :
   - Badge de coût en direct dans l'éditeur et comparateur sur toute la gamme GPT-6 (tokens entrée/sortie, Passe 1 + Passe 2, coût standard & avec cache prompt en `$` / `€`, durée estimée, sélection du modèle en 1 clic).
-- **Lecteur vidéo Cinéma & Éditeur Studio** :
+- **Séries & Dossiers multi-épisodes (`/series`)** :
+  - Regroupez plusieurs vidéos / épisodes (saison complète, saga, dossier thématique) dans un hub centralisé sans redondance.
+  - **Import multi-fichiers** par glisser-déposer (plusieurs `.mp4/.mkv` + `.srt` associés en une seule fois, numérotation `S01 E01` détectée et triée automatiquement).
+  - **Traduction à la carte ou en file complète** : traduisez épisode par épisode au fil de l'eau **ou** lancez toute la saison en file d'attente Celery en un clic.
+  - **Bible & Glossaire partagés par série** : générez ou éditez la Bible une seule fois pour toute la série — tous les épisodes héritent automatiquement du glossaire, du ton et du tutoiement/vouvoiement (0 $ de Passe 1 sur les épisodes suivants).
+- **Bibliothèque Vidéos locale zéro-copie (`/library`)** :
+  - Reliée directement à votre dossier local (`MEDIA_LIBRARY_HOST_PATH`, ex. `C:/Users/.../Videos`) via montage Docker `/media_library`.
+  - Parcourez vos dossiers, créez de nouveaux dossiers sur disque, et importez une saison entière ou des vidéos choisies **sans jamais dupliquer les fichiers vidéo** (association automatique des `.srt` voisins, suppression de projet sans danger pour vos vidéos locales).
+- **Lecteur vidéo Cinéma, Masquer SDH & Épisode suivant ▶** :
   - **Plein écran natif** avec sous-titres synchronisés (**FR**, **VO+FR**, **VO**, **Off**), HUD auto-masqué, **Mode Cinéma** pleine largeur, vitesse (`0.5×`–`2×`), **Picture-in-Picture (PiP)**, reprise automatique de lecture et aperçu des répliques au survol de la barre de progression.
-  - Personnalisation des sous-titres (4 tailles, 3 styles dont contour cinéma, hauteur, synchro à la volée `±ms`) + raccourcis clavier (`Espace/K`, `F`, `T`, `J/L`, `←/→`, `C`, `M`, `G/H`, `[/]`).
+  - **Bouton « Masquer SDH » (touche `S`)** : masque à la volée les mentions malentendants `(rires)`, `[musique]`, `NOM :` et `♪♪` pendant la lecture, et disponible aussi en option lors de l'export (`.srt/.vtt` et Soft-sub `.mkv/.mp4`).
+  - **Bouton « Épisode suivant ▶ » (`Shift+N`) & Auto-Next** : enchaînez l'épisode suivant depuis le lecteur, le plein écran ou le compte à rebours automatique en fin d'épisode.
+  - Personnalisation des sous-titres (4 tailles, 3 styles dont contour cinéma, hauteur, synchro à la volée `±ms`) + raccourcis clavier (`Espace/K`, `F`, `T`, `J/L`, `←/→`, `C`, `S`, `M`, `G/H`, `[/]`, `Shift+N`).
   - Tableau bilingue éditable, **sauvegarde automatique**, rechercher & remplacer atomique, décalage de timings (`±ms`) et **timeline interactive**.
 - **Exportation Sous-titres & Vidéo Soft-sub instantané** :
-  - **SRT & WebVTT** : 6 contrôles pré-export (structure, séquence `1..N`, timestamps, chevauchements, lignes vides, UTF-8), aperçu et téléchargement (FR, bilingue ou VO).
-  - **Vidéo Soft-sub sans perte (`.mkv` / `.mp4`)** : remuxage FFmpeg instantané (`-c:v copy -c:a copy`, zéro perte de qualité), piste française taguée `fre` par défaut + option d'ajout de la piste VO en 2e piste activable, et téléchargement en streaming pour les fichiers volumineux (2 Go+).
+  - **SRT & WebVTT** : 6 contrôles pré-export (structure, séquence `1..N`, timestamps, chevauchements, lignes vides, UTF-8), option **Masquer les mentions malentendants (SDH)**, aperçu et téléchargement (FR, bilingue ou VO).
+  - **Vidéo Soft-sub sans perte (`.mkv` / `.mp4`)** : remuxage FFmpeg instantané (`-c:v copy -c:a copy`, zéro perte de qualité), piste française taguée `fre` par défaut + option d'ajout de la piste VO en 2e piste activable, nettoyage SDH optionnel, et téléchargement en streaming pour les fichiers volumineux (2 Go+).
 
 ---
 
@@ -47,7 +57,7 @@ Application web full-stack d'extraction et de traduction contextuelle de sous-ti
 cp .env.example .env
 ```
 
-Générez une clé de chiffrement Fernet et renseignez `ENCRYPTION_KEY` dans `.env` :
+Générez une clé de chiffrement Fernet et renseignez `ENCRYPTION_KEY` (ainsi que `MEDIA_LIBRARY_HOST_PATH` vers votre dossier Vidéos local si souhaité) dans `.env` :
 
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -73,7 +83,7 @@ Rendez-vous dans **http://localhost:3000/providers** pour enregistrer votre clé
 ## Lancer les tests automatisés
 
 ```bash
-# Suite backend (32 tests : API, SRT, traduction 2 passes GPT-6, coûts, FFmpeg soft-sub MKV/MP4, export)
+# Suite backend (36 tests : API, SRT, traduction 2 passes GPT-6, coûts, FFmpeg soft-sub, Séries, Bibliothèque zéro-copie, SDH)
 docker compose exec backend pytest -v
 
 # Vérification TypeScript frontend

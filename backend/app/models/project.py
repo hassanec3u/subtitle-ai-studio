@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Enum, Index, String, Text, Uuid
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -17,6 +17,7 @@ from app.models.enums import (
 
 if TYPE_CHECKING:
     from app.models.processing_job import ProcessingJob
+    from app.models.series import Series
     from app.models.subtitle_entry import SubtitleEntry
 
 
@@ -29,9 +30,18 @@ class Project(Base):
     __table_args__ = (
         Index("ix_projects_status", "status"),
         Index("ix_projects_updated_at", "updated_at"),
+        Index("ix_projects_series_id", "series_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    series_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("series.id", ondelete="SET NULL"),
+        nullable=True,
+        default=None,
+    )
+    episode_number: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    external_media_path: Mapped[str | None] = mapped_column(String(1024), nullable=True, default=None)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     source_file: Mapped[str] = mapped_column(String(512), nullable=False)
     source_type: Mapped[ProjectSourceType] = mapped_column(
@@ -65,6 +75,7 @@ class Project(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
 
+    series: Mapped[Series | None] = relationship("Series", back_populates="episodes")
     subtitles: Mapped[list[SubtitleEntry]] = relationship(
         "SubtitleEntry",
         back_populates="project",

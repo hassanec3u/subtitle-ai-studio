@@ -194,12 +194,14 @@ export const subtitlesService = {
       format: ExportFormat;
       track: ExportTrack;
       fallback_to_original: boolean;
+      strip_sdh?: boolean;
     }
   ) => {
     const query = new URLSearchParams({
       format: params.format,
       track: params.track,
       fallback_to_original: String(params.fallback_to_original),
+      strip_sdh: String(Boolean(params.strip_sdh)),
     });
     return apiFetch<ExportCheckReport>(
       `/projects/${projectId}/export/check?${query.toString()}`
@@ -212,12 +214,14 @@ export const subtitlesService = {
       format: ExportFormat;
       track: ExportTrack;
       fallback_to_original: boolean;
+      strip_sdh?: boolean;
     }
   ) => {
     const query = new URLSearchParams({
       format: params.format,
       track: params.track,
       fallback_to_original: String(params.fallback_to_original),
+      strip_sdh: String(Boolean(params.strip_sdh)),
     });
     return `${API_BASE_URL}/projects/${projectId}/export?${query.toString()}`;
   },
@@ -229,6 +233,7 @@ export const subtitlesService = {
       track: ExportTrack;
       include_original_track: boolean;
       fallback_to_original: boolean;
+      strip_sdh?: boolean;
     }
   ) =>
     apiFetch<VideoSoftSubExportResponse>(`/projects/${projectId}/export/video`, {

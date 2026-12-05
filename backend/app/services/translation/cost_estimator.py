@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.v1.settings import get_or_create_settings
-from app.models import AIProvider, Project, SubtitleEntry
+from app.models import AIProvider, Project, Series, SubtitleEntry
 from app.providers import PROVIDER_CATALOG
 from app.services.translation.engine import (
     CONTEXT_AFTER_WINDOW,
@@ -266,8 +266,14 @@ def estimate_project_translation_cost(
     all_script_chars = sum(len(e.original_text.strip()) for e in non_empty)
     avg_cue_chars = (all_script_chars / len(non_empty)) if non_empty else 32.0
 
-    # Pass 1 (Bible): only billed when use_two_pass=True, >=15 cues, and bible not yet generated (or mode == "all" without bible)
-    has_existing_bible = bool((project.translation_bible or "").strip())
+    # Pass 1 (Bible): only billed when use_two_pass=True, >=15 cues, and neither episode nor parent Series has a bible
+    series_bible = ""
+    if project.series_id is not None:
+        parent_series = db.get(Series, project.series_id)
+        if parent_series is not None:
+            series_bible = (parent_series.translation_bible or "").strip()
+    effective_bible_text = series_bible or (project.translation_bible or "").strip()
+    has_existing_bible = bool(effective_bible_text)
     needs_pass1 = bool(use_two_pass and not has_existing_bible and len(non_empty) >= 15 and cues_to_translate > 0)
     if needs_pass1:
         # build_bible_prompts caps script at 90,000 chars + ~1,000 chars instructions
@@ -278,7 +284,7 @@ def estimate_project_translation_cost(
         pass1_output_tokens = 0
 
     # Pass 2 (Batches): static prefix (system prompt + bible) vs dynamic payload (context + cues JSON)
-    bible_chars = len((project.translation_bible or "").strip()) if has_existing_bible else (3_000 if use_two_pass and len(non_empty) >= 15 else 0)
+    bible_chars = len(effective_bible_text) if has_existing_bible else (3_000 if use_two_pass and len(non_empty) >= 15 else 0)
     static_prompt_chars = len((studio_settings.system_prompt or "").strip()) + 950 + bible_chars
     static_tokens_per_batch = _approx_tokens(static_prompt_chars)
     pass2_static_input_tokens = static_tokens_per_batch * batch_count

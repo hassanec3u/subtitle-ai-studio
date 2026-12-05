@@ -72,6 +72,7 @@ export function ExportDialog({
   const [track, setTrack] = useState<ExportTrack>("translated");
   const [includeOriginalTrack, setIncludeOriginalTrack] = useState(true);
   const [fallbackToOriginal, setFallbackToOriginal] = useState(true);
+  const [stripSdh, setStripSdh] = useState(false);
   const [report, setReport] = useState<ExportCheckReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -91,6 +92,7 @@ export function ExportDialog({
         format: exportTab === "video" ? "srt" : format,
         track,
         fallback_to_original: fallbackToOriginal,
+        strip_sdh: stripSdh,
       });
       setReport(data);
     } catch (err) {
@@ -102,7 +104,7 @@ export function ExportDialog({
     } finally {
       setLoading(false);
     }
-  }, [projectId, exportTab, format, track, fallbackToOriginal, onBeforeExport]);
+  }, [projectId, exportTab, format, track, fallbackToOriginal, stripSdh, onBeforeExport]);
 
   useEffect(() => {
     if (open) {
@@ -120,6 +122,7 @@ export function ExportDialog({
         format,
         track,
         fallback_to_original: fallbackToOriginal,
+        strip_sdh: stripSdh,
       });
       const response = await fetch(url);
       if (!response.ok) {
@@ -161,6 +164,7 @@ export function ExportDialog({
         track,
         include_original_track: includeOriginalTrack,
         fallback_to_original: fallbackToOriginal,
+        strip_sdh: stripSdh,
       });
       setVideoResult(res);
 
@@ -366,6 +370,23 @@ export function ExportDialog({
             <Switch
               checked={fallbackToOriginal}
               onCheckedChange={setFallbackToOriginal}
+            />
+          </div>
+        )}
+
+        {(exportTab === "subtitle" || hasServerVideo) && (
+          <div className="flex items-center justify-between rounded-md border border-border bg-secondary/35 px-3 py-2.5">
+            <div className="space-y-0.5 pr-4">
+              <p className="text-xs font-medium text-foreground">
+                Masquer les mentions malentendants (SDH)
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Supprime les didascalies <code>(rires)</code>, effets <code>[musique]</code> et préfixes <code>NOM :</code> des sous-titres exportés.
+              </p>
+            </div>
+            <Switch
+              checked={stripSdh}
+              onCheckedChange={setStripSdh}
             />
           </div>
         )}

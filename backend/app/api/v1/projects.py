@@ -27,6 +27,7 @@ from app.models import (
     ProjectSourceType,
     ProjectStatus,
     ReviewStatus,
+    Series,
     SubtitleEntry,
     TranslationRegister,
     TranslationStyle,
@@ -54,8 +55,46 @@ def to_project_read(db: Session, project: Project) -> ProjectRead:
             SubtitleEntry.translated_text != "",
         )
     ) or 0
+
+    series_name: str | None = None
+    prev_ep_id: uuid.UUID | None = None
+    prev_ep_name: str | None = None
+    next_ep_id: uuid.UUID | None = None
+    next_ep_name: str | None = None
+    effective_bible = project.translation_bible or ""
+
+    if project.series_id is not None:
+        series = db.get(Series, project.series_id)
+        if series is not None:
+            series_name = series.name
+            if not effective_bible.strip() and series.translation_bible:
+                effective_bible = series.translation_bible
+            siblings = list(
+                db.scalars(
+                    select(Project)
+                    .where(Project.series_id == series.id)
+                    .order_by(Project.episode_number.asc().nulls_last(), Project.created_at.asc())
+                ).all()
+            )
+            idx = next((i for i, ep in enumerate(siblings) if ep.id == project.id), None)
+            if idx is not None:
+                if idx > 0:
+                    prev_ep_id = siblings[idx - 1].id
+                    prev_ep_name = siblings[idx - 1].name
+                if idx + 1 < len(siblings):
+                    next_ep_id = siblings[idx + 1].id
+                    next_ep_name = siblings[idx + 1].name
+
     return ProjectRead(
         id=project.id,
+        series_id=project.series_id,
+        series_name=series_name,
+        episode_number=project.episode_number,
+        is_linked_library=bool(project.external_media_path),
+        prev_episode_id=prev_ep_id,
+        prev_episode_name=prev_ep_name,
+        next_episode_id=next_ep_id,
+        next_episode_name=next_ep_name,
         name=project.name,
         source_file=project.source_file,
         source_type=project.source_type,
@@ -64,7 +103,7 @@ def to_project_read(db: Session, project: Project) -> ProjectRead:
         ai_provider=project.ai_provider,
         translation_style=project.translation_style,
         translation_register=project.translation_register,
-        translation_bible=project.translation_bible or "",
+        translation_bible=effective_bible,
         status=project.status,
         subtitle_count=subtitle_count,
         translated_count=translated_count,
@@ -77,11 +116,14 @@ def to_project_read(db: Session, project: Project) -> ProjectRead:
 def list_projects(
     status_filter: ProjectStatus | None = Query(default=None, alias="status"),
     search: str | None = Query(default=None, max_length=120),
+    series_id: uuid.UUID | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[ProjectRead]:
     stmt = select(Project)
     if status_filter is not None:
         stmt = stmt.where(Project.status == status_filter)
+    if series_id is not None:
+        stmt = stmt.where(Project.series_id == series_id)
     if search:
         pattern = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -223,6 +265,8 @@ def create_project(
         ai_provider=payload.ai_provider,
         translation_style=payload.translation_style,
         translation_register=payload.translation_register,
+        series_id=payload.series_id,
+        episode_number=payload.episode_number,
         status=ProjectStatus.PENDING,
     )
     db.add(project)
@@ -266,6 +310,12 @@ def update_project(
         if isinstance(value, str):
             value = value.strip()
         setattr(project, key, value)
+
+    # Keep shared Series Bible in sync when editing translation_bible from an episode in a Series
+    if "translation_bible" in update_data and project.series_id is not None:
+        series = db.get(Series, project.series_id)
+        if series is not None:
+            series.translation_bible = project.translation_bible
 
     db.commit()
     db.refresh(project)

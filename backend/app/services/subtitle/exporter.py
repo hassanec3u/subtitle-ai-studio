@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -8,6 +9,30 @@ from app.services.subtitle.parser import ms_to_srt_timecode
 
 ExportFormat = Literal["srt", "vtt"]
 ExportTrack = Literal["translated", "original", "bilingual"]
+
+_SDH_PAREN_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+_SDH_EMPTY_TAG_RE = re.compile(r"<(i|b|u)>\s*</\1>", re.IGNORECASE)
+_SDH_MUSIC_ONLY_RE = re.compile(r"^[\s♪♫]+$")
+_SDH_SPEAKER_RE = re.compile(
+    r"^(\s*(?:-\s*)?(?:<i>\s*)?)(?:[A-ZÀ-ÖØ-Þ0-9][A-ZÀ-ÖØ-Þ0-9 '\-.#]{0,24})\s*:\s*"
+)
+
+
+def strip_sdh_text(text: str) -> str:
+    """Remove hearing-impaired cues ((rires), [music], SPEAKER :, ♪♪) while keeping spoken dialogue."""
+    if not text:
+        return ""
+    cleaned = _SDH_PAREN_RE.sub("", text)
+    cleaned = _SDH_EMPTY_TAG_RE.sub("", cleaned)
+    out_lines: list[str] = []
+    for raw_line in cleaned.splitlines():
+        line = _SDH_SPEAKER_RE.sub(r"\1", raw_line)
+        line = _SDH_EMPTY_TAG_RE.sub("", line)
+        line = re.sub(r"\s{2,}", " ", line).strip()
+        if not line or line in ("-", "—", "–", ":") or _SDH_MUSIC_ONLY_RE.match(line):
+            continue
+        out_lines.append(line)
+    return "\n".join(out_lines).strip()
 
 
 @dataclass(frozen=True)
@@ -77,6 +102,7 @@ def validate_and_render_export(
     export_format: ExportFormat = "srt",
     track: ExportTrack = "translated",
     fallback_to_original: bool = True,
+    strip_sdh: bool = False,
 ) -> ExportValidationReport:
     """Validate subtitle structure, sequence, timings, UTF-8, and chronological order, then render SRT/VTT."""
     ordered = sorted(entries, key=lambda e: e.sequence_number)
@@ -132,13 +158,19 @@ def validate_and_render_export(
         if idx > 0 and entry.start_time < ordered[idx - 1].end_time:
             overlap_count += 1
 
-    for seq, entry in enumerate(chronological, start=1):
+    seq = 0
+    for entry in chronological:
         cue_text, missing_trans = _resolve_cue_text(entry, track, fallback_to_original)
         if missing_trans:
             untranslated_cues += 1
-        if not cue_text:
+        if strip_sdh:
+            cue_text = strip_sdh_text(cue_text)
+            if not cue_text:
+                continue
+        elif not cue_text:
             empty_cues += 1
 
+        seq += 1
         if export_format == "vtt":
             timing = f"{ms_to_vtt_timecode(entry.start_time)} --> {ms_to_vtt_timecode(entry.end_time)}"
             rendered_blocks.append(f"{seq}\n{timing}\n{cue_text}")
@@ -255,7 +287,7 @@ def validate_and_render_export(
         format=export_format,
         track=track,
         total_cues=total_cues,
-        exported_cues=total_cues,
+        exported_cues=len(rendered_blocks),
         empty_cues=empty_cues,
         untranslated_cues=untranslated_cues,
         overlap_count=overlap_count,

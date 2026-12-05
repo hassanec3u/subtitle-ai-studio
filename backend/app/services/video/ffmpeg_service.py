@@ -271,6 +271,7 @@ def probe_media_codecs(
 def ensure_browser_playable_media(
     video_path: Path,
     timeout_seconds: int = 300,
+    cache_dir: Path | None = None,
 ) -> Path:
     """Return a browser-playable video path, fast-remuxing AC3/EAC3/DTS audio or MKV to MP4+AAC.
 
@@ -280,7 +281,9 @@ def ensure_browser_playable_media(
     if not video_path.exists():
         return video_path
 
-    playback_path = video_path.parent / "playback.mp4"
+    target_dir = cache_dir if cache_dir is not None else video_path.parent
+    target_dir.mkdir(parents=True, exist_ok=True)
+    playback_path = target_dir / "playback.mp4"
     if playback_path.exists() and playback_path.stat().st_size > 0:
         return playback_path
 
@@ -293,15 +296,15 @@ def ensure_browser_playable_media(
     if not needs_container_remux and not needs_audio_transcode:
         return video_path
 
-    lock = _get_remux_lock(str(video_path.parent))
-    lock_file_path = video_path.parent / ".playback.lock"
+    lock = _get_remux_lock(str(target_dir))
+    lock_file_path = target_dir / ".playback.lock"
     with lock, lock_file_path.open("w") as lf:
         fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
         try:
             if playback_path.exists() and playback_path.stat().st_size > 0:
                 return playback_path
 
-            tmp_output = video_path.parent / f"playback.{os.getpid()}.tmp.mp4"
+            tmp_output = target_dir / f"playback.{os.getpid()}.tmp.mp4"
             cmd = [
                 "ffmpeg",
                 "-y",

@@ -41,6 +41,8 @@ class Settings(BaseSettings):
 
     # Storage & upload limits
     storage_root: Path = Path("../storage")
+    media_library_root: Path = Path("/media_library")
+    media_library_host_path: str = ""
     max_srt_size_mb: int = 10
     max_video_size_mb: int = 2048
     max_video_duration_seconds: int = 14400
@@ -53,7 +55,7 @@ class Settings(BaseSettings):
     # CORS
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
-    @field_validator("storage_root", mode="before")
+    @field_validator("storage_root", "media_library_root", mode="before")
     @classmethod
     def _parse_storage_root(cls, value: str | Path) -> Path:
         return Path(value)

@@ -11,6 +11,7 @@ from app.models.enums import (
 )
 from app.models.processing_job import ProcessingJob
 from app.models.project import Project
+from app.models.series import Series
 from app.models.subtitle_entry import SubtitleEntry
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "ProjectSourceType",
     "ProjectStatus",
     "ReviewStatus",
+    "Series",
     "SubtitleEntry",
     "TranslationRegister",
     "TranslationStyle",

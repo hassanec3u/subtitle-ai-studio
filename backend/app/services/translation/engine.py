@@ -16,6 +16,7 @@ from app.models import (
     Project,
     ProjectStatus,
     ReviewStatus,
+    Series,
     SubtitleEntry,
 )
 from app.models.project import utcnow
@@ -336,6 +337,88 @@ def _evaluate_review_status(
     return ReviewStatus.DRAFT
 
 
+def _get_effective_bible(db: Session, project: Project) -> str:
+    """Resolve shared Series Bible first, falling back to episode-level Bible."""
+    if project.series_id is not None:
+        series = db.get(Series, project.series_id)
+        if series is not None and (series.translation_bible or "").strip():
+            return series.translation_bible.strip()
+    return (project.translation_bible or "").strip()
+
+
+def generate_series_translation_bible(
+    db: Session,
+    series_id: uuid.UUID,
+    *,
+    model_override: str | None = None,
+    episode_id: uuid.UUID | None = None,
+    provider_instance: TranslationProvider | None = None,
+) -> str:
+    """Generate a shared Translation Bible for an entire Series from its episodes' scripts."""
+    series = db.get(Series, series_id)
+    if series is None:
+        raise TranslationSetupError("Série / dossier introuvable.")
+
+    episodes = list(
+        db.scalars(
+            select(Project)
+            .where(Project.series_id == series_id)
+            .order_by(Project.episode_number.asc().nulls_last(), Project.created_at.asc())
+        ).all()
+    )
+    if episode_id is not None:
+        episodes = [e for e in episodes if e.id == episode_id] or episodes
+
+    script_lines: list[str] = []
+    for ep in episodes[:3]:
+        ep_entries = list(
+            db.scalars(
+                select(SubtitleEntry)
+                .where(SubtitleEntry.project_id == ep.id)
+                .order_by(SubtitleEntry.sequence_number.asc())
+            ).all()
+        )
+        lines = [e.original_text.strip() for e in ep_entries if e.original_text.strip()]
+        if lines:
+            script_lines.append(f"=== {ep.name} ===")
+            script_lines.extend(lines)
+        if sum(len(l) for l in script_lines) > 75_000:
+            break
+
+    if not script_lines:
+        raise TranslationSetupError("Aucun épisode de cette série ne contient de sous-titres à analyser.")
+
+    if provider_instance is not None:
+        provider = provider_instance
+        selected_model = model_override
+    else:
+        provider, selected_model = resolve_configured_provider(
+            db, "openai", model_override=model_override
+        )
+
+    sys_prompt, user_prompt = build_bible_prompts(
+        project_name=series.name,
+        script_lines=script_lines,
+        source_language=series.source_language,
+        target_language=series.target_language,
+        style=series.translation_style.value,
+        register=series.translation_register.value,
+    )
+    bible_text = provider.generate_text(
+        system_prompt=sys_prompt,
+        user_prompt=user_prompt,
+        model=selected_model,
+    ).strip()
+
+    if bible_text:
+        series.translation_bible = bible_text[:12000]
+        series.updated_at = utcnow()
+        db.commit()
+        db.refresh(series)
+
+    return series.translation_bible
+
+
 def generate_project_translation_bible(
     db: Session,
     project_id: uuid.UUID,
@@ -385,8 +468,14 @@ def generate_project_translation_bible(
     ).strip()
 
     if bible_text:
-        project.translation_bible = bible_text[:12000]
+        trimmed = bible_text[:12000]
+        project.translation_bible = trimmed
         project.updated_at = utcnow()
+        if project.series_id is not None:
+            series = db.get(Series, project.series_id)
+            if series is not None:
+                series.translation_bible = trimmed
+                series.updated_at = utcnow()
         db.commit()
         db.refresh(project)
 
@@ -442,8 +531,9 @@ def run_project_translation_job(
         if not all_entries:
             raise TranslationSetupError("Ce projet ne contient aucun sous-titre à traduire.")
 
-        # PASS 1: Generate global Translation Bible if enabled & not yet present
-        if use_two_pass and not (project.translation_bible or "").strip():
+        # PASS 1: Generate global Translation Bible if enabled & not yet present (series-aware!)
+        existing_bible = _get_effective_bible(db, project)
+        if use_two_pass and not existing_bible:
             script_lines = [e.original_text.strip() for e in all_entries if e.original_text.strip()]
             if len(script_lines) >= 15:
                 try:
@@ -461,9 +551,16 @@ def run_project_translation_job(
                         model=selected_model,
                     ).strip()
                     if bible_text:
-                        project.translation_bible = bible_text[:12000]
+                        trimmed = bible_text[:12000]
+                        project.translation_bible = trimmed
+                        if project.series_id is not None:
+                            series = db.get(Series, project.series_id)
+                            if series is not None and not (series.translation_bible or "").strip():
+                                series.translation_bible = trimmed
+                                series.updated_at = utcnow()
                         job.progress = 8
                         db.commit()
+                        existing_bible = trimmed
                 except NotImplementedError:
                     pass
                 except Exception as exc:
@@ -498,7 +595,7 @@ def run_project_translation_job(
         batch_size = max(1, int(studio_settings.batch_size or 20))
         total_targets = len(targets)
         processed = 0
-        bible_snapshot = (project.translation_bible or "").strip()
+        bible_snapshot = existing_bible or _get_effective_bible(db, project)
 
         for batch_start in range(0, total_targets, batch_size):
             batch_entries = targets[batch_start : batch_start + batch_size]
@@ -646,7 +743,7 @@ def retranslate_single_entry(
         model=selected_model,
         extra_params={
             "max_chars_per_line": studio_settings.max_chars_per_line,
-            "translation_bible": (project.translation_bible or "").strip(),
+            "translation_bible": _get_effective_bible(db, project),
         },
     )
 

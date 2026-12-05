@@ -6,6 +6,8 @@ import {
   Captions,
   Cpu,
   FolderKanban,
+  FolderOpen,
+  HardDrive,
   History,
   LayoutDashboard,
   Menu,
@@ -26,6 +28,8 @@ interface NavItem {
 
 const PRIMARY_NAV: NavItem[] = [
   { label: "Dashboard", href: "/", icon: LayoutDashboard, matchExact: true },
+  { label: "Séries & Dossiers", href: "/series", icon: FolderOpen },
+  { label: "Bibliothèque Vidéos", href: "/library", icon: HardDrive },
   { label: "Mes projets", href: "/projects", icon: FolderKanban, matchExact: true },
   { label: "Nouveau projet", href: "/projects/new", icon: PlusCircle, matchExact: true },
   { label: "Historique", href: "/history", icon: History },

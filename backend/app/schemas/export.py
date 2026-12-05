@@ -38,6 +38,7 @@ class VideoSoftSubExportRequest(BaseModel):
     track: Literal["translated", "original", "bilingual"] = "translated"
     include_original_track: bool = True
     fallback_to_original: bool = True
+    strip_sdh: bool = False
 
 
 class VideoSoftSubExportResponse(BaseModel):

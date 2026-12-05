@@ -22,6 +22,8 @@ class ProjectCreate(BaseModel):
     ai_provider: str = Field(default="openai", min_length=2, max_length=64)
     translation_style: TranslationStyle = TranslationStyle.NATURAL
     translation_register: TranslationRegister = TranslationRegister.NEUTRAL
+    series_id: uuid.UUID | None = None
+    episode_number: int | None = None
 
 
 class ProjectUpdate(BaseModel):
@@ -32,12 +34,22 @@ class ProjectUpdate(BaseModel):
     translation_style: TranslationStyle | None = None
     translation_register: TranslationRegister | None = None
     translation_bible: str | None = Field(default=None, max_length=12000)
+    series_id: uuid.UUID | None = None
+    episode_number: int | None = None
 
 
 class ProjectRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    series_id: uuid.UUID | None = None
+    series_name: str | None = None
+    episode_number: int | None = None
+    is_linked_library: bool = False
+    prev_episode_id: uuid.UUID | None = None
+    prev_episode_name: str | None = None
+    next_episode_id: uuid.UUID | None = None
+    next_episode_name: str | None = None
     name: str
     source_file: str
     source_type: ProjectSourceType

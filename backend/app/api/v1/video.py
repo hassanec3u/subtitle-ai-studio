@@ -31,6 +31,8 @@ from app.services.subtitle import (
     SrtParseError,
     cleanup_project_storage,
     parse_srt_bytes,
+    resolve_project_playback_cache_dir,
+    resolve_project_video_path,
     sanitize_filename,
 )
 from app.services.video import (
@@ -294,8 +296,8 @@ def list_video_subtitle_tracks(
     if project.source_type != ProjectSourceType.VIDEO:
         return []
 
-    video_path = settings.storage_root / "uploads" / str(project.id) / project.source_file
-    if not video_path.exists():
+    video_path = resolve_project_video_path(project)
+    if video_path is None or not video_path.exists():
         return []
 
     try:
@@ -316,15 +318,14 @@ def switch_extracted_subtitle_track(
     db: Session = Depends(get_db),
 ) -> VideoImportResponse:
     """Re-extract a specific embedded text subtitle track from an uploaded video project."""
-    settings = get_settings()
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
     if project.source_type != ProjectSourceType.VIDEO:
         raise HTTPException(status_code=400, detail="Ce projet n'est pas un projet vidéo.")
 
-    video_path = settings.storage_root / "uploads" / str(project.id) / project.source_file
-    if not video_path.exists():
+    video_path = resolve_project_video_path(project)
+    if video_path is None or not video_path.exists():
         raise HTTPException(status_code=404, detail="Fichier vidéo introuvable sur le serveur.")
 
     try:
@@ -344,7 +345,8 @@ def switch_extracted_subtitle_track(
             detail=str(exc),
         ) from exc
 
-    (video_path.parent / "extracted.srt").write_bytes(srt_bytes)
+    cache_dir = resolve_project_playback_cache_dir(project.id)
+    (cache_dir / "extracted.srt").write_bytes(srt_bytes)
     db.execute(delete(SubtitleEntry).where(SubtitleEntry.project_id == project.id))
     entries = [
         SubtitleEntry(
@@ -393,11 +395,14 @@ def stream_project_media(
     if project.source_type != ProjectSourceType.VIDEO:
         raise HTTPException(status_code=400, detail="Ce projet n'a pas de fichier vidéo associé.")
 
-    video_path = settings.storage_root / "uploads" / str(project.id) / project.source_file
-    if not video_path.exists():
+    video_path = resolve_project_video_path(project)
+    if video_path is None or not video_path.exists():
         raise HTTPException(status_code=404, detail="Fichier vidéo introuvable sur le serveur.")
 
-    playable_path = ensure_browser_playable_media(video_path)
+    playable_path = ensure_browser_playable_media(
+        video_path,
+        cache_dir=resolve_project_playback_cache_dir(project.id),
+    )
     ext = playable_path.suffix.lower()
     media_type = (
         VIDEO_MEDIA_TYPES.get(ext)

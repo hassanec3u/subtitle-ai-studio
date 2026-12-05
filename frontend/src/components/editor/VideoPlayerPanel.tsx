@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Captions,
+  EarOff,
   Film,
   Maximize,
   Minimize,
@@ -13,6 +14,8 @@ import {
   RotateCcw,
   RotateCw,
   Settings2,
+  SkipBack,
+  SkipForward,
   Upload,
   Volume1,
   Volume2,
@@ -33,6 +36,7 @@ interface SubtitleDisplayPrefs {
   fontSize: SubtitleFontSize;
   style: SubtitleVisualStyle;
   position: SubtitlePosition;
+  hideSdh: boolean;
 }
 
 const PREFS_STORAGE_KEY = "subtitle-studio:player-prefs:v1";
@@ -43,6 +47,7 @@ const DEFAULT_PREFS: SubtitleDisplayPrefs = {
   fontSize: "md",
   style: "box",
   position: "low",
+  hideSdh: false,
 };
 
 function loadPlayerPrefs(): SubtitleDisplayPrefs {
@@ -56,10 +61,42 @@ function loadPlayerPrefs(): SubtitleDisplayPrefs {
       fontSize: parsed.fontSize ?? DEFAULT_PREFS.fontSize,
       style: parsed.style ?? DEFAULT_PREFS.style,
       position: parsed.position ?? DEFAULT_PREFS.position,
+      hideSdh: parsed.hideSdh ?? DEFAULT_PREFS.hideSdh,
     };
   } catch {
     return DEFAULT_PREFS;
   }
+}
+
+/** Remove SDH / hearing-impaired cues ((rires), [musique], SPEAKER :, ♪♪) while keeping spoken dialogue. */
+function stripSdhText(text: string): string {
+  if (!text) return "";
+  const cleaned = text
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, "")
+    .replace(/<(i|b|u)>\s*<\/\1>/gi, "");
+  const outLines: string[] = [];
+  for (const rawLine of cleaned.split(/\r?\n/)) {
+    const line = rawLine
+      .replace(
+        /^(\s*(?:-\s*)?(?:<i>\s*)?)(?:[A-ZÀ-ÖØ-Þ0-9][A-ZÀ-ÖØ-Þ0-9 '\-.#]{0,24})\s*:\s*/,
+        "$1"
+      )
+      .replace(/<(i|b|u)>\s*<\/\1>/gi, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    if (
+      !line ||
+      line === "-" ||
+      line === "—" ||
+      line === "–" ||
+      line === ":" ||
+      /^[\s♪♫]+$/.test(line)
+    ) {
+      continue;
+    }
+    outLines.push(line);
+  }
+  return outLines.join("\n").trim();
 }
 
 function formatCompactTime(ms: number): string {
@@ -89,6 +126,11 @@ function renderFormattedSubtitle(text: string): React.ReactNode {
   });
 }
 
+interface EpisodeNavTarget {
+  id: string;
+  name: string;
+}
+
 interface VideoPlayerPanelProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   videoSrc: string | null;
@@ -101,6 +143,9 @@ interface VideoPlayerPanelProps {
   activeCue: SubtitleEntry | null;
   cinemaMode?: boolean;
   resumeTimeMs?: number | null;
+  prevEpisode?: EpisodeNavTarget | null;
+  nextEpisode?: EpisodeNavTarget | null;
+  onNavigateEpisode?: (episodeId: string) => void;
   onDismissResume?: () => void;
   onToggleCinemaMode?: () => void;
   onTimeUpdate: (ms: number) => void;
@@ -125,6 +170,9 @@ export function VideoPlayerPanel({
   activeCue,
   cinemaMode = false,
   resumeTimeMs = null,
+  prevEpisode = null,
+  nextEpisode = null,
+  onNavigateEpisode,
   onDismissResume,
   onToggleCinemaMode,
   onTimeUpdate,
@@ -155,6 +203,7 @@ export function VideoPlayerPanel({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
   const [pipSupported, setPipSupported] = useState(false);
+  const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
 
   // Hydrate persisted player preferences
   useEffect(() => {
@@ -279,6 +328,35 @@ export function VideoPlayerPanel({
     flashOsd(`Sous-titres : ${labels[nextMode]}`);
   }, [prefs.mode, updatePrefs, flashOsd]);
 
+  const toggleHideSdh = useCallback(() => {
+    const next = !prefs.hideSdh;
+    updatePrefs({ hideSdh: next });
+    flashOsd(next ? "Mentions SDH masquées" : "Mentions SDH affichées");
+  }, [prefs.hideSdh, updatePrefs, flashOsd]);
+
+  // Reset auto-next countdown when navigating to a new episode or playing again
+  useEffect(() => {
+    setAutoNextCountdown(null);
+  }, [nextEpisode?.id, videoSrc]);
+
+  useEffect(() => {
+    if (autoNextCountdown === null) return;
+    if (autoNextCountdown <= 0) {
+      if (nextEpisode && onNavigateEpisode) {
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+        onNavigateEpisode(nextEpisode.id);
+      }
+      setAutoNextCountdown(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setAutoNextCountdown((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [autoNextCountdown, nextEpisode, onNavigateEpisode]);
+
   const adjustVolume = useCallback(
     (delta: number) => {
       setMuted(false);
@@ -352,6 +430,19 @@ export function VideoPlayerPanel({
         cycleSubtitleMode();
         return;
       }
+      if (key === "s" && !e.altKey) {
+        e.preventDefault();
+        toggleHideSdh();
+        return;
+      }
+      if (key === "n" && e.shiftKey && !e.altKey && nextEpisode && onNavigateEpisode) {
+        e.preventDefault();
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+        onNavigateEpisode(nextEpisode.id);
+        return;
+      }
       if (key === "k" && !e.altKey) {
         e.preventDefault();
         onTogglePlay();
@@ -421,6 +512,9 @@ export function VideoPlayerPanel({
     onToggleCinemaMode,
     cinemaMode,
     cycleSubtitleMode,
+    toggleHideSdh,
+    nextEpisode,
+    onNavigateEpisode,
     onTogglePlay,
     isPlaying,
     onStepSeconds,
@@ -453,24 +547,43 @@ export function VideoPlayerPanel({
       (e) => hoverTimeMs >= e.start_time && hoverTimeMs <= e.end_time
     );
     if (!cue) return null;
-    const text =
+    let text =
       prefs.mode === "original"
         ? cue.original_text
         : cue.translated_text.trim() || cue.original_text;
-    return text.replace(/<\/?[^>]+>/g, "").replace(/\s+/g, " ").trim();
-  }, [hoverTimeMs, entries, prefs.mode]);
+    if (prefs.hideSdh) {
+      text = stripSdhText(text);
+    }
+    return text.replace(/<\/?[^>]+>/g, "").replace(/\s+/g, " ").trim() || null;
+  }, [hoverTimeMs, entries, prefs.mode, prefs.hideSdh]);
 
-  const primaryOverlayText =
+  const rawPrimaryOverlayText =
     prefs.mode === "off"
       ? null
       : prefs.mode === "original"
         ? displayedCue?.original_text
         : displayedCue?.translated_text.trim() || displayedCue?.original_text;
 
-  const secondaryOverlayText =
+  const primaryOverlayText = useMemo(() => {
+    if (!rawPrimaryOverlayText) return null;
+    const cleaned = prefs.hideSdh
+      ? stripSdhText(rawPrimaryOverlayText)
+      : rawPrimaryOverlayText;
+    return cleaned.trim() ? cleaned : null;
+  }, [rawPrimaryOverlayText, prefs.hideSdh]);
+
+  const rawSecondaryOverlayText =
     prefs.mode === "bilingual" && displayedCue?.translated_text.trim()
       ? displayedCue.original_text
       : null;
+
+  const secondaryOverlayText = useMemo(() => {
+    if (!rawSecondaryOverlayText) return null;
+    const cleaned = prefs.hideSdh
+      ? stripSdhText(rawSecondaryOverlayText)
+      : rawSecondaryOverlayText;
+    return cleaned.trim() ? cleaned : null;
+  }, [rawSecondaryOverlayText, prefs.hideSdh]);
 
   // Distinguish single-click (play/pause) vs double-click (fullscreen) cleanly
   const handleStageClick = () => {
@@ -765,24 +878,89 @@ export function VideoPlayerPanel({
           ))}
         </select>
 
-        {/* Quick Subtitle Mode Cycle in Fullscreen */}
+        {/* Quick Subtitle Mode Cycle & SDH Toggle in Fullscreen */}
         {inFullscreenHud && (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 font-mono text-[11px] text-white hover:bg-white/15 hover:text-white"
+              onClick={cycleSubtitleMode}
+              title="Mode sous-titres (C)"
+            >
+              <Captions className="h-3.5 w-3.5" />
+              {prefs.mode === "fr"
+                ? "FR"
+                : prefs.mode === "bilingual"
+                  ? "VO+FR"
+                  : prefs.mode === "original"
+                    ? "VO"
+                    : "OFF"}
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={cn(
+                "h-7 px-2 font-mono text-[11px] hover:bg-white/15 hover:text-white",
+                prefs.hideSdh ? "bg-primary/40 text-white" : "text-white/80"
+              )}
+              onClick={toggleHideSdh}
+              title="Masquer les mentions malentendants / SDH (S)"
+            >
+              <EarOff className="h-3.5 w-3.5" />
+              {prefs.hideSdh ? "SDH off" : "SDH"}
+            </Button>
+          </>
+        )}
+
+        {/* Previous / Next Episode buttons inside player & fullscreen HUD */}
+        {prevEpisode && onNavigateEpisode && (
           <Button
             type="button"
             variant="ghost"
-            size="sm"
-            className="h-7 px-2 font-mono text-[11px] text-white hover:bg-white/15 hover:text-white"
-            onClick={cycleSubtitleMode}
-            title="Mode sous-titres (C)"
+            size="icon"
+            className={cn(
+              "h-8 w-8",
+              inFullscreenHud
+                ? "text-white hover:bg-white/15 hover:text-white"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+            onClick={() => {
+              if (document.fullscreenElement) {
+                document.exitFullscreen().catch(() => {});
+              }
+              onNavigateEpisode(prevEpisode.id);
+            }}
+            title={`Épisode précédent : ${prevEpisode.name}`}
+            aria-label="Épisode précédent"
           >
-            <Captions className="h-3.5 w-3.5" />
-            {prefs.mode === "fr"
-              ? "FR"
-              : prefs.mode === "bilingual"
-                ? "VO+FR"
-                : prefs.mode === "original"
-                  ? "VO"
-                  : "OFF"}
+            <SkipBack className="h-4 w-4" />
+          </Button>
+        )}
+
+        {nextEpisode && onNavigateEpisode && (
+          <Button
+            type="button"
+            variant={inFullscreenHud ? "ghost" : "secondary"}
+            size="sm"
+            className={cn(
+              "h-7 gap-1 px-2 text-[11px] font-medium",
+              inFullscreenHud &&
+                "bg-white/15 text-white hover:bg-white/25 hover:text-white"
+            )}
+            onClick={() => {
+              if (document.fullscreenElement) {
+                document.exitFullscreen().catch(() => {});
+              }
+              onNavigateEpisode(nextEpisode.id);
+            }}
+            title={`Épisode suivant : ${nextEpisode.name} (Shift+N)`}
+          >
+            <span className="hidden sm:inline">Épisode suivant</span>
+            <SkipForward className="h-3.5 w-3.5" />
           </Button>
         )}
 
@@ -919,6 +1097,22 @@ export function VideoPlayerPanel({
             ))}
           </div>
 
+          {/* Hide SDH (hearing-impaired cues) quick toggle */}
+          <button
+            type="button"
+            onClick={toggleHideSdh}
+            title="Masquer les mentions malentendants : (rires), [musique], NOM : (touche S)"
+            className={cn(
+              "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors",
+              prefs.hideSdh
+                ? "border-primary/60 bg-primary/20 text-indigo-200"
+                : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <EarOff className="h-3 w-3" />
+            {prefs.hideSdh ? "Sans SDH" : "Masquer SDH"}
+          </button>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -993,9 +1187,17 @@ export function VideoPlayerPanel({
               }
               e.currentTarget.playbackRate = playbackRate;
             }}
-            onPlay={() => onPlayStateChange(true)}
+            onPlay={() => {
+              setAutoNextCountdown(null);
+              onPlayStateChange(true);
+            }}
             onPause={() => onPlayStateChange(false)}
-            onEnded={() => onPlayStateChange(false)}
+            onEnded={() => {
+              onPlayStateChange(false);
+              if (nextEpisode && onNavigateEpisode) {
+                setAutoNextCountdown(10);
+              }
+            }}
             onError={() =>
               setMediaError(
                 "Le navigateur ne peut pas décoder ce flux vidéo directement (ex. codec MKV). La timeline et la prévisualisation des sous-titres restent actives."
@@ -1205,6 +1407,30 @@ export function VideoPlayerPanel({
                 </div>
               </div>
 
+              {/* Hide SDH (hearing-impaired) toggle */}
+              <div className="flex items-center justify-between gap-2 rounded border border-white/10 bg-white/5 px-2.5 py-2">
+                <div>
+                  <p className="text-[11px] font-medium text-white">
+                    Masquer mentions SDH (S)
+                  </p>
+                  <p className="text-[10px] text-zinc-400">
+                    Cache (rires), [musique], NOM :
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={toggleHideSdh}
+                  className={cn(
+                    "rounded px-2 py-1 font-mono text-[10px] font-semibold transition-colors",
+                    prefs.hideSdh
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-white/10 text-zinc-300 hover:bg-white/20"
+                  )}
+                >
+                  {prefs.hideSdh ? "ACTIF" : "OFF"}
+                </button>
+              </div>
+
               {/* Live subtitle sync offset */}
               <div>
                 <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-400">
@@ -1256,6 +1482,47 @@ export function VideoPlayerPanel({
             )}
             <div className={subtitleTextClass}>
               {renderFormattedSubtitle(primaryOverlayText)}
+            </div>
+          </div>
+        )}
+
+        {/* Netflix-style Auto-Next Episode Overlay on Video End */}
+        {autoNextCountdown !== null && nextEpisode && onNavigateEpisode && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-20 right-4 z-30 w-80 max-w-[calc(100%-2rem)] rounded-lg border border-white/15 bg-zinc-950/95 p-4 text-white shadow-2xl backdrop-blur-md"
+          >
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300">
+              Épisode suivant dans {autoNextCountdown} s
+            </p>
+            <p className="mt-1 line-clamp-2 text-sm font-semibold text-white">
+              {nextEpisode.name}
+            </p>
+            <div className="mt-3 flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 flex-1 text-xs"
+                onClick={() => {
+                  setAutoNextCountdown(null);
+                  if (document.fullscreenElement) {
+                    document.exitFullscreen().catch(() => {});
+                  }
+                  onNavigateEpisode(nextEpisode.id);
+                }}
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+                Lancer maintenant
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 border-white/20 bg-white/5 text-xs text-white hover:bg-white/15"
+                onClick={() => setAutoNextCountdown(null)}
+              >
+                Annuler
+              </Button>
             </div>
           </div>
         )}

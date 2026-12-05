@@ -25,7 +25,11 @@ from app.schemas import (
     VideoSoftSubExportRequest,
     VideoSoftSubExportResponse,
 )
-from app.services.subtitle import sanitize_filename, validate_and_render_export
+from app.services.subtitle import (
+    resolve_project_video_path,
+    sanitize_filename,
+    validate_and_render_export,
+)
 from app.services.video import VideoProcessingError, mux_soft_subtitles
 
 router = APIRouter(prefix="/projects/{project_id}/export", tags=["Export"])
@@ -72,6 +76,7 @@ def check_project_export(
     format: Literal["srt", "vtt"] = Query(default="srt"),
     track: Literal["translated", "original", "bilingual"] = Query(default="translated"),
     fallback_to_original: bool = Query(default=True),
+    strip_sdh: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> ExportCheckResponse:
     project, entries = _load_project_and_entries(db, project_id)
@@ -80,6 +85,7 @@ def check_project_export(
         export_format=format,
         track=track,
         fallback_to_original=fallback_to_original,
+        strip_sdh=strip_sdh,
     )
     filename = _build_export_filename(project, format, track)
 
@@ -119,6 +125,7 @@ def download_project_export(
     format: Literal["srt", "vtt"] = Query(default="srt"),
     track: Literal["translated", "original", "bilingual"] = Query(default="translated"),
     fallback_to_original: bool = Query(default=True),
+    strip_sdh: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> Response:
     project, entries = _load_project_and_entries(db, project_id)
@@ -127,6 +134,7 @@ def download_project_export(
         export_format=format,
         track=track,
         fallback_to_original=fallback_to_original,
+        strip_sdh=strip_sdh,
     )
     if not report.can_export:
         raise HTTPException(
@@ -179,8 +187,8 @@ def export_video_with_soft_subtitles(
         )
 
     settings = get_settings()
-    video_path = settings.storage_root / "uploads" / str(project.id) / project.source_file
-    if not video_path.exists():
+    video_path = resolve_project_video_path(project)
+    if video_path is None or not video_path.exists():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Le fichier vidéo source est introuvable sur le serveur.",
@@ -191,6 +199,7 @@ def export_video_with_soft_subtitles(
         export_format="srt",
         track=payload.track,
         fallback_to_original=payload.fallback_to_original,
+        strip_sdh=payload.strip_sdh,
     )
     if not primary_report.can_export:
         raise HTTPException(
@@ -212,6 +221,7 @@ def export_video_with_soft_subtitles(
             export_format="srt",
             track="original",
             fallback_to_original=True,
+            strip_sdh=payload.strip_sdh,
         )
         if orig_report.can_export:
             secondary_srt_path = export_dir / "_softsub_secondary.srt"

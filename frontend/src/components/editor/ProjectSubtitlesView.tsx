@@ -14,6 +14,7 @@ import {
   Edit3,
   Film,
   Flag,
+  FolderOpen,
   Keyboard,
   Languages,
   Loader2,
@@ -23,6 +24,7 @@ import {
   Replace,
   Save,
   Search,
+  SkipForward,
   SlidersHorizontal,
   Sparkles,
   Subtitles,
@@ -919,12 +921,34 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
       <div className="flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3 xl:flex-row xl:items-center xl:justify-between">
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" asChild>
-            <Link href="/projects" title="Retour à Mes projets">
+            <Link
+              href={project?.series_id ? `/series/${project.series_id}` : "/projects"}
+              title={
+                project?.series_id
+                  ? `Retour à la série ${project.series_name ?? ""}`
+                  : "Retour à Mes projets"
+              }
+            >
               <ArrowLeft className="h-4 w-4" />
             </Link>
           </Button>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
+              {project?.series_id && (
+                <Link
+                  href={`/series/${project.series_id}`}
+                  className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300 hover:bg-primary/20"
+                  title="Ouvrir la série / dossier"
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  {project.series_name ?? "Série"}
+                </Link>
+              )}
+              {project?.episode_number != null && (
+                <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] font-semibold text-foreground">
+                  Ep. {String(project.episode_number).padStart(2, "0")}
+                </span>
+              )}
               <h1 className="truncate text-base font-semibold tracking-tight text-foreground">
                 {project?.name ?? "Chargement…"}
               </h1>
@@ -936,6 +960,22 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
                   <ArrowRight className="h-2.5 w-2.5" />
                   {getLanguageLabel(project.target_language)}
                 </span>
+              )}
+              {project?.next_episode_id && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={() =>
+                    router.push(
+                      `/projects/${project.next_episode_id}${cinemaMode ? "?view=cinema" : ""}`
+                    )
+                  }
+                  title={`Passer à : ${project.next_episode_name ?? "Épisode suivant"} (Shift+N)`}
+                >
+                  Épisode suivant
+                  <SkipForward className="h-3 w-3" />
+                </Button>
               )}
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
@@ -1208,9 +1248,15 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
             </span>
             <span>
               <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-foreground">
-                C / M
+                C / S / M
               </kbd>{" "}
-              Sous-titres / Muet
+              Sous-titres / SDH / Muet
+            </span>
+            <span>
+              <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-foreground">
+                Shift + N
+              </kbd>{" "}
+              Épisode suivant
             </span>
             <span>
               <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-foreground">
@@ -1547,6 +1593,27 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
             activeCue={activeCue}
             cinemaMode={cinemaMode}
             resumeTimeMs={resumeTimeMs}
+            prevEpisode={
+              project?.prev_episode_id
+                ? {
+                    id: project.prev_episode_id,
+                    name: project.prev_episode_name ?? "Épisode précédent",
+                  }
+                : null
+            }
+            nextEpisode={
+              project?.next_episode_id
+                ? {
+                    id: project.next_episode_id,
+                    name: project.next_episode_name ?? "Épisode suivant",
+                  }
+                : null
+            }
+            onNavigateEpisode={(targetEpisodeId) =>
+              router.push(
+                `/projects/${targetEpisodeId}${cinemaMode ? "?view=cinema" : ""}`
+              )
+            }
             onDismissResume={() => setResumeTimeMs(null)}
             onToggleCinemaMode={() => setCinemaMode((prev) => !prev)}
             onTimeUpdate={setCurrentTimeMs}

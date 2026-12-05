@@ -7,8 +7,10 @@ from app.api.v1 import (
     export,
     health,
     jobs,
+    library,
     projects,
     providers,
+    series,
     settings,
     subtitles,
     translation,
@@ -18,6 +20,8 @@ from app.api.v1 import (
 api_router = APIRouter()
 api_router.include_router(health.router)
 api_router.include_router(dashboard.router)
+api_router.include_router(series.router)
+api_router.include_router(library.router)
 api_router.include_router(projects.router)
 api_router.include_router(subtitles.router)
 api_router.include_router(export.router)
