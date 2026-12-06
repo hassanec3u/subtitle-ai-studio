@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -32,7 +33,9 @@ from app.providers import (
     TranslationProvider,
     build_translation_provider,
 )
+from app.providers.base import TokenUsageSnapshot
 from app.providers.protocol import build_bible_prompts
+from app.services.translation.usage_tracker import record_token_usage
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +133,7 @@ def translate_batch_with_retries(
     max_rate_limit_retries: int = 6,
     base_backoff_seconds: float = 1.5,
     _allow_split: bool = True,
+    on_usage: Callable[[TokenUsageSnapshot, int], None] | None = None,
 ) -> list[TranslatedCueResult]:
     """Translate a batch with retries, Retry-After rate-limit backoff, partial recovery, and halving."""
     collected: dict[str, str] = {}
@@ -145,7 +149,12 @@ def translate_batch_with_retries(
             else _sub_request(request, remaining_items)
         )
         try:
-            batch_results = provider.translate(current_request)
+            try:
+                batch_results = provider.translate(current_request)
+            finally:
+                usage = provider.pop_last_usage()
+                if usage is not None and on_usage is not None:
+                    on_usage(usage, len(current_request.items))
             for res in batch_results:
                 collected[res.id] = res.translated_text
             remaining_items = [item for item in request.items if item.id not in collected]
@@ -254,6 +263,7 @@ def translate_batch_with_retries(
             max_attempts=2,
             base_backoff_seconds=base_backoff_seconds,
             _allow_split=True,
+            on_usage=on_usage,
         )
         right_res = translate_batch_with_retries(
             provider,
@@ -261,6 +271,7 @@ def translate_batch_with_retries(
             max_attempts=2,
             base_backoff_seconds=base_backoff_seconds,
             _allow_split=True,
+            on_usage=on_usage,
         )
         for res in left_res + right_res:
             collected[res.id] = res.translated_text
@@ -410,12 +421,21 @@ def generate_series_translation_bible(
         user_prompt=user_prompt,
         model=selected_model,
     ).strip()
+    record_token_usage(
+        db,
+        usage=provider.pop_last_usage(),
+        provider=provider.provider_name,
+        fallback_model=selected_model or "gpt-6-luna",
+        operation="series_bible",
+        cues_count=len(script_lines),
+        series=series,
+    )
 
     if bible_text:
         series.translation_bible = bible_text[:12000]
         series.updated_at = utcnow()
-        db.commit()
-        db.refresh(series)
+    db.commit()
+    db.refresh(series)
 
     return series.translation_bible
 
@@ -467,6 +487,15 @@ def generate_project_translation_bible(
         user_prompt=user_prompt,
         model=selected_model,
     ).strip()
+    record_token_usage(
+        db,
+        usage=provider.pop_last_usage(),
+        provider=provider.provider_name,
+        fallback_model=selected_model or "gpt-6-luna",
+        operation="bible_pass",
+        cues_count=len(script_lines),
+        project=project,
+    )
 
     if bible_text:
         trimmed = bible_text[:12000]
@@ -477,8 +506,8 @@ def generate_project_translation_bible(
             if series is not None:
                 series.translation_bible = trimmed
                 series.updated_at = utcnow()
-        db.commit()
-        db.refresh(project)
+    db.commit()
+    db.refresh(project)
 
     return project.translation_bible
 
@@ -551,6 +580,16 @@ def run_project_translation_job(
                         user_prompt=usr_p,
                         model=selected_model,
                     ).strip()
+                    record_token_usage(
+                        db,
+                        usage=provider.pop_last_usage(),
+                        provider=provider.provider_name,
+                        fallback_model=selected_model or "gpt-6-luna",
+                        operation="bible_pass",
+                        cues_count=len(script_lines),
+                        project=project,
+                        job_id=job.id,
+                    )
                     if bible_text:
                         trimmed = bible_text[:12000]
                         project.translation_bible = trimmed
@@ -629,11 +668,24 @@ def run_project_translation_job(
                 },
             )
 
+            def _record_batch_usage(snap: TokenUsageSnapshot, count: int) -> None:
+                record_token_usage(
+                    db,
+                    usage=snap,
+                    provider=provider.provider_name,
+                    fallback_model=selected_model or "gpt-6-luna",
+                    operation="batch_translation",
+                    cues_count=count,
+                    project=project,
+                    job_id=job.id,
+                )
+
             results = translate_batch_with_retries(
                 provider,
                 batch_request,
                 max_attempts=3,
                 base_backoff_seconds=base_backoff_seconds,
+                on_usage=_record_batch_usage,
             )
             result_map = {item.id: item.translated_text for item in results}
 
@@ -767,7 +819,23 @@ def retranslate_single_entry(
         },
     )
 
-    results = translate_batch_with_retries(provider, batch_request, max_attempts=2)
+    def _record_single_usage(snap: TokenUsageSnapshot, count: int) -> None:
+        record_token_usage(
+            db,
+            usage=snap,
+            provider=provider.provider_name,
+            fallback_model=selected_model or "gpt-6-luna",
+            operation="single_retranslate",
+            cues_count=count,
+            project=project,
+        )
+
+    results = translate_batch_with_retries(
+        provider,
+        batch_request,
+        max_attempts=2,
+        on_usage=_record_single_usage,
+    )
     translated = results[0].translated_text.strip()
     target.translated_text = translated
     target.review_status = _evaluate_review_status(

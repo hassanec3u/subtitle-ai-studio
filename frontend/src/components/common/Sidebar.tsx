@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  BarChart3,
   Captions,
   Cpu,
   FolderKanban,
@@ -32,6 +33,7 @@ const PRIMARY_NAV: NavItem[] = [
   { label: "Bibliothèque Vidéos", href: "/library", icon: HardDrive },
   { label: "Mes projets", href: "/projects", icon: FolderKanban, matchExact: true },
   { label: "Nouveau projet", href: "/projects/new", icon: PlusCircle, matchExact: true },
+  { label: "Analytique & Coûts", href: "/analytics", icon: BarChart3 },
   { label: "Historique", href: "/history", icon: History },
 ];
 

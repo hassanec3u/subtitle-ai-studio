@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import httpx
 
 from app.providers.base import (
     ConnectionValidationResult,
+    TokenUsageSnapshot,
     TranslatedCueResult,
     TranslationBatchRequest,
     TranslationProvider,
@@ -58,6 +60,37 @@ def _is_reasoning_or_gpt5(model: str) -> bool:
 
 def _is_gpt6_family(model: str) -> bool:
     return model.lower().startswith("gpt-6")
+
+
+def _extract_openai_usage(
+    data: dict[str, Any],
+    fallback_model: str,
+    duration_ms: int,
+) -> TokenUsageSnapshot | None:
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    prompt_tokens = int(usage.get("prompt_tokens") or 0)
+    completion_tokens = int(usage.get("completion_tokens") or 0)
+    total_tokens = int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+    prompt_details = usage.get("prompt_tokens_details") or {}
+    cached_tokens = int(prompt_details.get("cached_tokens") or 0) if isinstance(prompt_details, dict) else 0
+    completion_details = usage.get("completion_tokens_details") or {}
+    reasoning_tokens = (
+        int(completion_details.get("reasoning_tokens") or 0)
+        if isinstance(completion_details, dict)
+        else 0
+    )
+    model_used = str(data.get("model") or fallback_model).strip() or fallback_model
+    return TokenUsageSnapshot(
+        prompt_tokens=max(0, prompt_tokens),
+        cached_tokens=max(0, min(cached_tokens, prompt_tokens)),
+        completion_tokens=max(0, completion_tokens),
+        reasoning_tokens=max(0, min(reasoning_tokens, completion_tokens)),
+        total_tokens=max(0, total_tokens),
+        model_used=model_used,
+        duration_ms=max(0, duration_ms),
+    )
 
 
 class OpenAITranslationProvider(TranslationProvider):
@@ -139,17 +172,22 @@ class OpenAITranslationProvider(TranslationProvider):
         }
         if not _is_reasoning_or_gpt5(target_model):
             body["temperature"] = 0.3
+        self.last_usage = None
+        t0 = time.perf_counter()
         try:
             with self._client() as client:
                 response = client.post("/chat/completions", json=body)
         except httpx.HTTPError as exc:
             raise ProviderError(f"Erreur réseau OpenAI : {exc}", retryable=True) from exc
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
         if response.status_code != 200:
             raise ProviderError(
                 f"Erreur OpenAI (HTTP {response.status_code}) : {response.text[:200]}",
                 retryable=response.status_code in (429, 500, 502, 503, 504),
             )
-        choices = response.json().get("choices") or []
+        data = response.json()
+        self.last_usage = _extract_openai_usage(data, target_model, elapsed_ms)
+        choices = data.get("choices") or []
         if not choices:
             return ""
         return str(choices[0].get("message", {}).get("content", "")).strip()
@@ -231,6 +269,8 @@ class OpenAITranslationProvider(TranslationProvider):
             # Keep GPT-6 batch subtitle translation fast & economical while preserving strong fluency
             body["reasoning_effort"] = "low"
 
+        self.last_usage = None
+        t0 = time.perf_counter()
         try:
             with self._client() as client:
                 response = client.post("/chat/completions", json=body)
@@ -238,6 +278,7 @@ class OpenAITranslationProvider(TranslationProvider):
             raise ProviderError("Délai dépassé sur OpenAI.", retryable=True) from exc
         except httpx.HTTPError as exc:
             raise ProviderError(f"Erreur réseau OpenAI : {exc}", retryable=True) from exc
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
         if response.status_code in (401, 403):
             raise ProviderAuthError("Clé API OpenAI rejetée (authentification invalide).", status_code=response.status_code)
@@ -257,6 +298,7 @@ class OpenAITranslationProvider(TranslationProvider):
             )
 
         data = response.json()
+        self.last_usage = _extract_openai_usage(data, model, elapsed_ms)
         choices = data.get("choices") or []
         if not choices:
             raise ProviderResponseError("OpenAI n'a retourné aucune réponse.")

@@ -19,8 +19,10 @@ Application web full-stack d'extraction et de traduction contextuelle de sous-ti
 - **Traduction contextuelle en 2 passes (Celery / Redis)** :
   - **Passe 1 (Bible de traduction & Glossaire)** : analyse du script complet (personnages, tutoiement/vouvoiement, argot, ton) éditable avant ou après traduction.
   - **Passe 2 par lots contextuels** : fenêtre de contexte 8 répliques avant + 5 après, récupération partielle automatique et découpage des lots en cas de réponse incomplète, gestion `Retry-After` / détection immédiate de quota épuisé sur `HTTP 429`, préservation des `<i>...</i>` et `♪♪`, reprise sans perte et contrôle qualité automatique (`À vérifier`).
-- **Analytique & Estimation de coût GPT-6** :
-  - Badge de coût en direct dans l'éditeur et comparateur sur toute la gamme GPT-6 (tokens entrée/sortie, Passe 1 + Passe 2, coût standard & avec cache prompt en `$` / `€`, durée estimée, sélection du modèle en 1 clic).
+- **Analytique Tokens & Coûts IA (`/analytics`) + Comparateur GPT-6** :
+  - **Compteur exact à la requête** (`token_usage_logs`) : enregistre pour chaque appel OpenAI les tokens réels (`prompt_tokens`, `cached_tokens`, `completion_tokens`, `reasoning_tokens`), les économies du **Cache Prompt**, la latence et le coût exact en `$` et `€` (même si un projet est supprimé plus tard).
+  - **Tableau de bord complet (`/analytics`)** : filtres par période (`7 j / 30 j / 90 j / Tout`) et modèle, courbes quotidiennes Coût ↔ Tokens, anatomie des tokens, ventilation **Par Projet**, **Par Série**, **Par Modèle** et **Journal détaillé des appels API**, estimation optionnelle de l'historique antérieur et **export CSV** (Excel / Google Sheets).
+  - Badge de coût prédictif en direct dans l'éditeur et comparateur sur toute la gamme GPT-6 avant de traduire.
 - **Séries & Dossiers multi-épisodes (`/series`)** :
   - Regroupez plusieurs vidéos / épisodes (saison complète, saga, dossier thématique) dans un hub centralisé sans redondance.
   - **Import multi-fichiers** par glisser-déposer (plusieurs `.mp4/.mkv` + `.srt` associés en une seule fois, numérotation `S01 E01` détectée et triée automatiquement).
@@ -85,7 +87,7 @@ Rendez-vous dans **http://localhost:3000/providers** pour enregistrer votre clé
 ## Lancer les tests automatisés
 
 ```bash
-# Suite backend (40 tests : API, SRT, traduction 2 passes GPT-6, coûts, FFmpeg/mkvextract, streaming live 4K, cache 5/48h, Séries, Bibliothèque zéro-copie, SDH)
+# Suite backend (42 tests : API, SRT, traduction 2 passes GPT-6, analytique tokens/coûts, FFmpeg/mkvextract, streaming live 4K, cache 5/48h, Séries, Bibliothèque zéro-copie, SDH)
 docker compose exec backend pytest -v
 
 # Vérification TypeScript frontend

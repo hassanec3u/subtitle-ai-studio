@@ -428,3 +428,144 @@ export interface LibraryBrowseResponse {
   parent_path: string | null;
   entries: LibraryEntry[];
 }
+
+export type AnalyticsPeriod = "all" | "7d" | "30d" | "90d";
+
+export interface AnalyticsSummaryKPI {
+  total_cost_usd: number;
+  total_cost_eur: number;
+  exact_cost_usd: number;
+  estimated_cost_usd: number;
+  cache_savings_usd: number;
+  cache_savings_eur: number;
+  total_tokens: number;
+  prompt_tokens: number;
+  uncached_prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+  cache_hit_rate_pct: number;
+  total_calls: number;
+  total_cues: number;
+  avg_cost_per_1k_cues_usd: number;
+  avg_tokens_per_cue: number;
+  avg_latency_ms: number;
+}
+
+export interface DailyUsagePoint {
+  date: string;
+  calls: number;
+  cues: number;
+  prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_eur: number;
+}
+
+export interface ModelUsageBreakdown {
+  model: string;
+  calls: number;
+  cues: number;
+  prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_eur: number;
+  cache_savings_usd: number;
+  share_pct: number;
+  input_per_1m: number;
+  output_per_1m: number;
+  cached_input_per_1m: number | null;
+}
+
+export interface OperationUsageBreakdown {
+  operation: string;
+  label: string;
+  calls: number;
+  cues: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_eur: number;
+  share_pct: number;
+}
+
+export interface ProjectUsageBreakdown {
+  project_id: string | null;
+  project_name: string;
+  series_id: string | null;
+  series_name: string | null;
+  models: string[];
+  calls: number;
+  cues: number;
+  prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_eur: number;
+  cache_savings_usd: number;
+  is_estimated_only: boolean;
+  last_activity: string;
+}
+
+export interface SeriesUsageBreakdown {
+  series_id: string | null;
+  series_name: string;
+  episode_count: number;
+  calls: number;
+  cues: number;
+  total_tokens: number;
+  cached_tokens: number;
+  cost_usd: number;
+  cost_eur: number;
+  avg_cost_per_episode_usd: number;
+}
+
+export interface TokenUsageCall {
+  id: string;
+  project_id: string | null;
+  project_name: string;
+  series_id: string | null;
+  series_name: string | null;
+  provider: string;
+  model: string;
+  operation: string;
+  operation_label: string;
+  cues_count: number;
+  prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_eur: number;
+  cache_savings_usd: number;
+  duration_ms: number;
+  is_estimated: boolean;
+  created_at: string;
+}
+
+export interface AnalyticsOverview {
+  period: AnalyticsPeriod;
+  usd_to_eur: number;
+  summary: AnalyticsSummaryKPI;
+  daily: DailyUsagePoint[];
+  by_model: ModelUsageBreakdown[];
+  by_operation: OperationUsageBreakdown[];
+  by_series: SeriesUsageBreakdown[];
+  by_project: ProjectUsageBreakdown[];
+  recent_calls: TokenUsageCall[];
+  available_models: string[];
+  untracked_legacy_projects: number;
+  has_estimated_rows: boolean;
+}
+
+export interface BackfillLegacyResponse {
+  backfilled_projects: number;
+  estimated_total_usd: number;
+  estimated_total_eur: number;
+}

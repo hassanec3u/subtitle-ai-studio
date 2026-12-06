@@ -46,14 +46,29 @@ class ConnectionValidationResult:
     model_checked: str | None = None
 
 
-class TranslationProvider(ABC):
-    """Common Provider Pattern contract implemented by every AI engine.
+@dataclass(frozen=True)
+class TokenUsageSnapshot:
+    """Exact token usage reported by an upstream LLM API response."""
 
-    Concrete provider adapters (Gemini, OpenAI, Anthropic Claude) are implemented
-    in Phase 3 without requiring any changes to the rest of the application.
-    """
+    prompt_tokens: int = 0
+    cached_tokens: int = 0
+    completion_tokens: int = 0
+    reasoning_tokens: int = 0
+    total_tokens: int = 0
+    model_used: str = ""
+    duration_ms: int = 0
+
+
+class TranslationProvider(ABC):
+    """Common Provider Pattern contract implemented by every AI engine."""
 
     provider_name: str
+    last_usage: TokenUsageSnapshot | None = None
+
+    def pop_last_usage(self) -> TokenUsageSnapshot | None:
+        usage = getattr(self, "last_usage", None)
+        self.last_usage = None
+        return usage
 
     @abstractmethod
     def translate(self, request: TranslationBatchRequest) -> list[TranslatedCueResult]:

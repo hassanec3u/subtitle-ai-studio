@@ -1144,7 +1144,9 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
               <Sparkles className="h-3.5 w-3.5" />
             )}
             {isJobActive
-              ? `IA (${latestJob?.progress ?? 0}%)`
+              ? latestJob?.job_type === "srt_parse"
+                ? `Extraction (${latestJob?.progress ?? 0}%)`
+                : `IA (${latestJob?.progress ?? 0}%)`
               : (stats?.translated_cues ?? 0) > 0 && hasUntranslated
                 ? "Reprendre IA"
                 : "Traduire IA"}
@@ -2111,12 +2113,18 @@ export function ProjectSubtitlesView({ projectId }: { projectId: string }) {
                   <div className="space-y-4">
                     <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3 text-xs text-amber-200">
                       <p className="font-medium">
-                        {project?.source_type === "video"
-                          ? "Aucune piste de sous-titres texte intégrée n'a été trouvée dans cette vidéo."
-                          : "Aucun sous-titre n'est encore chargé dans ce projet."}
+                        {isJobActive && latestJob?.job_type === "srt_parse"
+                          ? "Extraction rapide des sous-titres intégrés en cours…"
+                          : project?.source_type === "video" && embeddedTracks.length > 0
+                            ? `${embeddedTracks.length} piste(s) de sous-titres texte détectée(s) dans cette vidéo.`
+                            : project?.source_type === "video"
+                              ? "Aucune piste de sous-titres texte intégrée n'a été trouvée dans cette vidéo."
+                              : "Aucun sous-titre n'est encore chargé dans ce projet."}
                       </p>
                       <p className="mt-0.5 text-amber-200/80">
-                        Glissez-déposez un fichier <span className="font-mono">.srt</span> ci-dessous pour le synchroniser immédiatement avec votre vidéo.
+                        {isJobActive && latestJob?.job_type === "srt_parse"
+                          ? "Les répliques vont apparaître automatiquement dès la fin de l'extraction (aucune action requise)."
+                          : "Glissez-déposez un fichier .srt ci-dessous pour le synchroniser immédiatement avec votre vidéo."}
                       </p>
                     </div>
                     <FileDropzone
